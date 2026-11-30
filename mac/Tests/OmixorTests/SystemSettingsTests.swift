@@ -28,8 +28,14 @@ final class SystemSettingsTests: XCTestCase {
         let r = IssueRemote(config: cfg)
         let srv = try r.serverFeatures()
         // 選用模組登記的功能只在編進該模組時出現:備援清單依這台守護服務的模組清單過濾(預設的測試守護服務編進全部模組)
-        let modules = try XCTUnwrap(try r.modules()).map(\.id)
-        XCTAssertEqual(modules, [ServerModule.integrations], "預設的測試守護服務編進全部模組")
+        let list = try XCTUnwrap(try r.modules())
+        let modules = list.map(\.id)
+        XCTAssertEqual(modules, TestCore.allModules, "預設的測試守護服務編進全部模組")
+        // 每個模組擁有的功能和備援清單標的一致;App 認得的模組就是有功能的那些
+        for m in list {
+            XCTAssertEqual(m.features.sorted(), FeatureFallback.entries.filter { $0.module == m.id }.map(\.key).sorted(), "模組 \(m.id) 的功能")
+        }
+        XCTAssertEqual(ServerModule.known.sorted(), list.filter { !$0.features.isEmpty }.map(\.id).sorted())
         let entries = FeatureFallback.entries(modules: modules)
         XCTAssertEqual(srv.features.map(\.key), entries.map(\.key), "FeatureFallback.entries 要照 core/model/features.go 更新")
         for (c, e) in zip(srv.features, entries) {

@@ -25,6 +25,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"omixor-core/fsutil"
 )
 
 // pgBinaryRepo 二進位檔來源(和函式庫預設的相同)
@@ -140,18 +142,7 @@ func ensureVerifiedBinaries(ctx context.Context, cacheDir string) (string, error
 		return "", errors.New("解開的 PostgreSQL 二進位檔雜湊和程式內建的對不上,已拒絕使用")
 	}
 	// 先寫暫存檔再改名,避免半個檔案被當成快取(多個行程同時下載也不會互相破壞)
-	tmp, err := os.CreateTemp(cacheDir, "temp_")
-	if err != nil {
-		return "", err
-	}
-	_, werr := tmp.Write(txz)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		_ = os.Remove(tmp.Name())
-		return "", errors.Join(werr, cerr)
-	}
-	if err := os.Rename(tmp.Name(), cache); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := fsutil.WriteFileAtomic(cache, txz, fsutil.Opts{}); err != nil {
 		if _, serr := os.Stat(cache); serr != nil { // 別的行程剛好放好了就算成功
 			return "", err
 		}

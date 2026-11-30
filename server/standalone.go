@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"omixor-core/fsutil"
 	"omixor-core/service"
 )
 
@@ -67,23 +68,13 @@ func validLocalToken(t string) bool {
 	return strings.HasPrefix(t, service.TokenPrefix) && len(t) >= len(service.TokenPrefix)+20
 }
 
-// writeStandaloneCred 寫 credentials.json(暫存檔 + 改名;Unix 0600,Windows 靠使用者資料夾的 ACL)
+// writeStandaloneCred 寫 credentials.json(fsutil 原子寫檔;Unix 0600,Windows 靠使用者資料夾的 ACL)
 func writeStandaloneCred(dir string, c StandaloneCred) error {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	p := StandaloneCredPath(dir)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	// Windows 上 os.Rename 會取代既有的 credentials.json
-	if err := os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp) // 只清掉自己剛建的暫存檔
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(StandaloneCredPath(dir), b, fsutil.Opts{})
 }
 
 // OpenStandalone 獨立模式打開資料夾:沿用 credentials.json 的 token(沒有、格式不對或 rotate 時產生新的),

@@ -257,6 +257,8 @@ type Token struct {
 	LastUsedAt *Time  `json:"lastUsedAt,omitempty"`
 	ExpiresAt  *Time  `json:"expiresAt,omitempty"`
 	Hash       []byte `json:"-"`
+	// Web 這是瀏覽器 session(service.IssueWebSession 發的)。只有伺服器能設:裝置名稱是用戶端自己給的,不能用來認定
+	Web bool `json:"-"`
 }
 
 type AuditEntry struct {
@@ -295,6 +297,9 @@ type Principal struct {
 	Actor ActorRef
 	// Via 身分的來源,見 Via* 常數;空 = 沒標(舊路徑)
 	Via string
+	// Browser 這次請求來自瀏覽器的 web session cookie(宿主 Admit 設定;不是登入憑證的屬性)。
+	// 瀏覽器裡伺服器管理員當一般成員,所以他建立的組織要把他自己加成管理員成員(見 Service.CreateOrgWith)
+	Browser bool
 	// ReadOnly 唯讀授權(OAuth 的 mcp:read):MCP 端點只開放登記為 ReadOnly 的工具(model.CoreTool.ReadOnly),REST 一律拒絕。
 	// Via 是 ViaOAuth 且 ReadOnly 為 false = 有 mcp:write(受限寫入):MCP 端點只開放 ReadOnly ∪ OAuthWriteTools,而且不是伺服器管理員(見 ServerAdmin)
 	ReadOnly bool

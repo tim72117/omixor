@@ -39,10 +39,10 @@ jobs:
       - uses: actions/setup-go@v7
         if: env.HAS_TOKEN == 'true'
         with:
-          go-version-file: console/go.mod
+          go-version-file: core/go.mod
       - name: build omixor CLI
         if: env.HAS_TOKEN == 'true'
-        working-directory: console
+        working-directory: core
         run: go build -o "$RUNNER_TEMP/omixor" ./cmd/omixor
       - name: commits sync
         if: env.HAS_TOKEN == 'true'

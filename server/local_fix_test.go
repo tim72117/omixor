@@ -320,3 +320,43 @@ func TestLocalUserSwitchAndRotate(t *testing.T) {
 		t.Fatal("作廢後不該還有有效紀錄", n)
 	}
 }
+
+// omixor orgs delete(REST POST /api/orgs/{org}/delete)和 /local/orgs 同一套限制,匯入紀錄一起清
+func TestLocalDeleteOrgViaREST(t *testing.T) {
+	l, err := OpenLocal(LocalConfig{DatabaseURL: testDB(t), DataDir: t.TempDir(), Token: testTok, User: "tim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Svc.HostUserEmail != "tim" {
+		t.Fatal("本機使用者要告訴 service", l.Svc.HostUserEmail)
+	}
+	h := l.Handler()
+	del := func(org string) (int, string) {
+		code, out := localReq(t, h, "POST", "/api/orgs/"+org+"/delete", testTok, nil)
+		return code, mustJSON(out)
+	}
+	if code, out := del("default"); code != 400 || !strings.Contains(out, "預設組織") {
+		t.Fatal(code, out)
+	}
+	if code, out := localReq(t, h, "POST", "/local/orgs", testTok, map[string]any{"orgs": []map[string]any{{"id": "acme", "name": "Acme"}}}); code != 200 {
+		t.Fatal(code, out)
+	}
+	at := model.Now()
+	in := AppImport{Issues: &[]model.Issue{{ID: "ISS-1", Title: "舊的", CreatedAt: at, UpdatedAt: at}}}
+	if code, out := localReq(t, h, "POST", "/local/import/acme", testTok, in); code != 200 {
+		t.Fatal(code, out)
+	}
+	if code, out := del("acme"); code != 200 {
+		t.Fatal(code, out)
+	}
+	if _, ok := l.readImportLog().Orgs["acme"]; ok {
+		t.Fatal("匯入紀錄要刪掉")
+	}
+	if code, out := del("acme"); code != 404 {
+		t.Fatal(code, out)
+	}
+	l.Cfg.Org = "zzz" // 只看「最後一個」的規則
+	if code, out := del("default"); code != 400 || !strings.Contains(out, "最後一個") {
+		t.Fatal(code, out)
+	}
+}

@@ -20,7 +20,9 @@ import (
 	"syscall"
 	"time"
 
+	"omixor-core/api"
 	"omixor-core/config"
+	"omixor-core/module"
 	"omixor-core/version"
 )
 
@@ -32,6 +34,8 @@ type localOptions struct {
 	Addr       string
 	Cfg        LocalConfig
 	ExitOnEOF  bool
+	// Env 這次讀到的環境變數(登入方式、畫面等和 omixor-server 同名的設定)
+	Env *config.Config
 }
 
 const localUsage = `omixor-local:omixor 本機守護服務(只聽本機 127.0.0.1,資料存在 PostgreSQL:預設自己啟動一個內建的)
@@ -57,6 +61,12 @@ const localUsage = `omixor-local:omixor 本機守護服務(只聽本機 127.0.0.
   預設在資料夾底下啟動內建的 PostgreSQL(資料在 <資料夾>/pgdata,只聽 127.0.0.1)。第一次啟動要連網下載
   PostgreSQL 二進位檔(約 10–60 MB,之後離線也能啟動)。不能用 root / 系統管理員身分執行。
   設了 OMIXOR_DATABASE_URL 就改連那個資料庫,不啟動內建的。以前的 store.json 不會遷移也不會匯入(有 store.json 而沒有 pgdata 時啟動會印警告)。
+
+瀏覽器操作畫面與 3D 辦公室(要登入,登入方式和 omixor-server 相同):
+  設 OMIXOR_UI_DIR=<web/ 用 OMIXOR_UI_BASE=/console/ 建好的 dist>,開 <網址>/console/(網址要用啟動時印的那個主機名)。
+  evoleap(預設開;只有已加入的使用者,OMIXOR_LOCAL_USER 設成你的 evoleap email 就是本機使用者)或 LDAP(OMIXOR_LDAP_*)。
+  要用 LDAP 登入成本機使用者:OMIXOR_LOCAL_USER 設成目錄裡的 mail,並開 OMIXOR_LDAP_TRUST_MAIL=true
+  (本機使用者是預先建立的,預設不自動對上;只有目錄的 mail 使用者自己改不了時才開)。
 
 用 omixor CLI 連這台(獨立模式):
   OMIXOR_SERVER=http://%s OMIXOR_CREDENTIALS=<資料夾>/credentials.json omixor orgs
@@ -94,6 +104,7 @@ func parseLocalArgs(args []string, getenv func(string) string, errOut io.Writer)
 	if err := cfg.Validate(config.Local); err != nil {
 		return o, err
 	}
+	o.Env = cfg
 	o.Cfg = LocalConfig{DataDir: cfg.Str(config.DataDir), DatabaseURL: cfg.Str(config.DatabaseURL), Token: cfg.Str(config.LocalToken),
 		User: cfg.Str(config.LocalUser), Name: cfg.Str(config.LocalName), Org: cfg.Str(config.LocalOrg)}
 	if o.Cfg.Token == "" {
@@ -261,9 +272,22 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}
 	// 領取任務時附上角色端點的網址(App 的自動執行用)
-	l.cfg = config.Current().With(config.PublicURL, url)
+	l.cfg = o.Env.With(config.PublicURL, url)
+	// 模組要在對外網址決定之後(OpenLocal 開資料庫前只檢查過一次)再讀設定:瀏覽器授權、Meta 登入的回呼網址與
+	// 綁定 cookie 要和畫面用同一個網址
+	if err := module.ConfigureAll(l.cfg); err != nil {
+		ln.Close()
+		return err
+	}
+	// 登入方式和 omixor-server 同一套設定(logins.go);沒有免登入的模式
+	if err := setupLogins(l.Svc, l.cfg, log.Printf); err != nil {
+		ln.Close()
+		return err
+	}
 	stopRoutines := l.Svc.StartRoutines(time.Minute, nil)
 	hs := &http.Server{Handler: l.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	hs.RegisterOnShutdown(api.CloseEventStreams) // 即時更新的連線不會自己結束,關閉時要一起關
+	l.StartModules(ctx)                          // 處理器建好之後才啟動模組背景工作;l.Close(上面的 defer)會先停模組再關資料庫
 	done := make(chan struct{})
 	var once sync.Once
 	shutdown := func(why string) {
@@ -310,6 +334,9 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		log.Print("按 Ctrl+C 結束")
 	} else {
 		log.Printf("在 %s,資料夾 %s", url, o.Cfg.DataDir)
+	}
+	if l.cfg.Str(config.UIDir) != "" {
+		log.Printf("操作畫面(瀏覽器要登入):%s%s", url, uiPrefix)
 	}
 	fmt.Fprintf(stdout, "OMIXOR_LOCAL_READY %s\n", url)
 	<-done

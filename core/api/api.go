@@ -25,7 +25,7 @@
 //
 //	GET  /api/orgs                             我能用的組織(伺服器管理員是全部;myRole 是我的角色)
 //	POST /api/orgs                             {id, name, symbol?, color?, note?} 建立組織(伺服器管理員)
-//	PUT  /api/orgs/{org}                       {name, symbol?, color?, note?} 修改組織(伺服器管理員)
+//	PUT  /api/orgs/{org}                       {name, symbol?, color?, note?} 修改組織外觀(該組織管理員或伺服器管理員)
 //	GET  /api/orgs/{org}/members               成員
 //	GET  /api/orgs/{org}/actors?kind=&q=&status=   組織看得到的 actor [{id, kind(user|agent|system), handle, name, email?(使用者), status(active|disabled|suspended|retired)}](成員、伺服器管理員;q = handle 或名稱前綴;status 空 = 不含退役,all = 全部)
 //	POST /api/orgs/{org}/members               {email, role} 加入或改角色(組織管理員)
@@ -67,6 +67,7 @@
 //	GET  /api/orgs/{org}/agent-tasks?agent=&status=   任務(status:open、all 或單一狀態;預設 all)
 //	POST /api/orgs/{org}/agent-tasks           {agentId, title, instructions, priority, links} 派任務(組織管理員)
 //	GET  /api/orgs/{org}/agent-tasks/{id}
+//	GET  /api/orgs/{org}/agent-tasks/{id}/preview  開始前看的全部內容(任務、連到的內容、角色定義)與綁定它的 digest(組織成員)
 //	POST /api/orgs/{org}/agent-tasks/claim     {agentId, taskId?} 領取 → {agent, task, credential};沒任務時 task 是 null(組織成員)
 //	POST /api/orgs/{org}/agent-tasks/{id}/claim   {agentId} 領取指定任務
 //	POST /api/orgs/{org}/agent-tasks/claim-next   {agentId?} 從全部啟用角色的待領取任務挑最優先的一筆領走(可限定角色)→ 同 claim
@@ -100,6 +101,7 @@
 //	GET  /api/orgs/{org}/docs?project=         專案的文件(新的在前;角色憑證只看到能讀的)
 //	POST /api/orgs/{org}/docs                  {project?, title, body, section, tab?, tags, author?} 新增 → DOC-<n>(組織內唯一;依範本檢查必填欄位)
 //	GET  /api/orgs/{org}/docs/{id}             文件(不用帶 project;project 欄位是所屬專案,未分專案不帶)
+//	GET  /api/orgs/{org}/docs/{id}/template    文件套用的範本 {template: {docId, html, css} | null}(權限同讀文件;只找所在專案與未分專案的範本)
 //	POST /api/orgs/{org}/docs/{id}             {project?, title?, body?, appendBody?, section?, tab?, tags?} 修改;給 section 就是搬移;
 //	                                           給 project 就是搬到那個專案(空字串 = 未分專案;沒給 section 時沿用原本位置,目標專案的結構要有)
 //	  角色的 docAccess:沒有前綴的 key 只適用未分專案;"<專案 id>:<區塊 id 或頁籤網址>" 適用那個專案
@@ -116,6 +118,10 @@
 //	POST /api/orgs/{org}/channels/{id}/read    {upTo?} 標已讀(沒給 = 最新)
 //	  伺服器管理員可以用 as(或 messages 的 author、read 的 member)以角色或別人的身分操作
 //
+//	GET  /api/orgs/{org}/activity?before=&limit=   動態牆 {items, next?}(組織成員;看不到的項目不在裡面,見 service/activity.go)
+//	POST /api/orgs/{org}/activity              {text, icon?, section?, project?} 寫一則動態(組織成員;署名是呼叫者本人)
+//	GET  /api/orgs/{org}/events                即時更新 SSE(組織成員;只通知「有變更」,不帶內容,見 events.go)
+//
 //	GET  /api/orgs/{org}/incidents             事件(新的在前;成員,角色憑證也可以)
 //	POST /api/orgs/{org}/incidents             {title, sev, services?, commander?, commanderName?, impact?, startedAt?, aiSummary?, alertIds?, alertTitles?, timeline?} 宣告 → INC-<n>
 //	GET  /api/orgs/{org}/incidents/{id}
@@ -130,6 +136,8 @@
 //	選用模組(core/module;入口程式 import 才有,沒編進來的模組路由 404):
 //	GET  /api/modules                          這台編進來的選用模組 [{id, name, description?, features}](登入者;角色憑證也可以)
 //	GET|POST /api/orgs/{org}/integrations/github|gitlab(/import)   GitHub、GitLab 設定,模組 integrations(說明見 core/modules/integrations/module.go)
+//	GET|POST /api/orgs/{org}/integrations/credentials[/{kind}[/delete|/test]]  組織憑證(write-only,核心機制 core/orgcreds,種類由模組登記;這兩組路由不屬於模組,沒編進模組也在)
+//	GET .../integrations/github|gitlab|gcp/…  用組織憑證的唯讀資料(模組 integrations)
 //
 //	外部 MCP 閘道的登記(功能開關 mcpGateway;沒開時 GET 回 enabled = false 與空清單、寫入回 403;規則在 service/mcp.go):
 //	GET  /api/orgs/{org}/mcp-servers           {enabled, note?, servers, grants, canEdit}(成員看完整設定;角色憑證只看到自己有權限的伺服器與自己的權限,
@@ -161,8 +169,13 @@
 //	GET  /api/orgs/{org}/templates             可用的組織樣板 [{id, name, description, feature, agents, channels, docs, edges}](成員;功能開關關閉的不列)
 //	GET  /api/orgs/{org}/templates/{id}?scenarios=1 預覽 {template, items: [{kind, name, status: create|skip, detail?}], created, skipped, suggestAutoReply, canApply}
 //	POST /api/orgs/{org}/templates/{id}/apply  {scenarios?: bool} 套用(組織管理員;scenarios = 帶入模擬情境;已存在的略過)→ 同上,status 是 created|skipped|failed;功能開關關閉 403;系統層沒開放該功能 404
+//	POST /api/orgs/{org}/diagram/render         {kind: wireframe|flowchart|mermaid, spec: 字串或物件} → {svg, width, height, warnings} 或 {error}(成員;純渲染不存資料;內容上限 256KiB、逾時 5 秒、同時 4 個,說明見 diagram.go)
 //
 //	GET  /api/admin/users | POST {email, role?, disabled?}   (伺服器管理員,以下同)
+//	POST /api/admin/users/disable {email, disabled}          停用或啟用已經存在的使用者(停用時撤銷這個人全部的 token、web session 與 OAuth 授權)
+//	GET  /api/admin/auth | POST /api/admin/auth/test         登入方式的唯讀狀態與 LDAP 連線測試(見 auth_status.go)
+//	GET|POST /api/admin/auth/ldap | POST /api/admin/auth/ldap/test  網頁設定 LDAP(只收瀏覽器登入的伺服器管理員)
+//	POST /api/admin/users/oauth-revoke {email}               撤銷這個人全部的 OAuth 授權 → {revoked: 列數}
 //	GET  /api/admin/tokens | POST /api/admin/tokens/{id}/revoke
 //	GET  /api/admin/audit?limit=
 //
@@ -189,6 +202,8 @@ type API struct {
 	Session *Session
 	// RejectWebBearer 宿主(omixor server)不收 web session 當 Bearer:不管有沒有開瀏覽器畫面都要擋(畫面關掉後,發出去的 session 還沒到期)
 	RejectWebBearer bool
+	// EventTiming 即時更新的節奏(零值用預設,見 events.go)
+	EventTiming EventTiming
 }
 
 func New(svc *service.Service) *API { return &API{Svc: svc} }
@@ -216,10 +231,7 @@ func (o *opWriter) Flush() {
 // opName 這次請求的操作名稱(路由樣式;沒有就用路徑)
 func opName(w http.ResponseWriter) string {
 	if o, ok := w.(*opWriter); ok {
-		if o.r.Pattern != "" {
-			return o.r.Pattern
-		}
-		return o.r.Method + " " + o.r.URL.Path
+		return httperr.Op(o.r)
 	}
 	return "api"
 }
@@ -371,6 +383,10 @@ func (a *API) Handler() http.Handler {
 			bad(w, err)
 			return
 		}
+		if in.ID != "" && in.ID != r.PathValue("org") { // id 不能改:body 的 id 和路徑對不上就拒絕,不默默改寫
+			reply(w, nil, &service.Error{Code: 400, Msg: "組織 id 不能改"})
+			return
+		}
 		in.ID = r.PathValue("org")
 		if err := a.Svc.UpdateOrg(p, in); err != nil {
 			reply(w, nil, err)
@@ -519,18 +535,23 @@ func (a *API) Handler() http.Handler {
 
 	// 虛擬角色與任務(agents.go)
 	a.agentRoutes(mux)
+	a.runnerRoutes(mux) // omixor-runner 的狀態、執行紀錄與遠端指令(runners.go)
 	a.cabinetRoutes(mux)
 	a.projectRoutes(mux)
 	a.chainRoutes(mux)
 	a.channelRoutes(mux)
 	a.incidentRoutes(mux)
+	a.activityRoutes(mux)
 	a.decisionRoutes(mux)
 	a.issueItemRoutes(mux)
-	a.commitRoutes(mux) // commits 與 Issue 的連結(commits.go)
-	a.moduleRoutes(mux) // 選用模組(modules.go;例如 GitHub、GitLab 設定)
+	a.commitRoutes(mux)  // commits 與 Issue 的連結(commits.go)
+	a.orgCredRoutes(mux) // 組織憑證(orgcreds.go;種類由模組登記)
+	a.moduleRoutes(mux)  // 選用模組(modules.go;例如 GitHub、GitLab 設定)
 	a.mcpRoutes(mux)
 	a.systemRoutes(mux)
 	a.templateRoutes(mux)
+	a.diagramRoutes(mux) // 圖表渲染(diagram.go)
+	a.authStatusRoutes(mux)
 
 	// 伺服器管理
 	mux.HandleFunc("GET /api/admin/users", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
@@ -549,6 +570,33 @@ func (a *API) Handler() http.Handler {
 		}
 		u, err := a.Svc.SaveUser(p, in.Email, in.Role, in.Disabled)
 		reply(w, u, err)
+	}))
+	// 只動已經存在的使用者的兩個窄操作(上面的 POST /api/admin/users 還能建帳號、改角色;網頁版只開放這兩個)
+	mux.HandleFunc("POST /api/admin/users/disable", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
+		var in struct {
+			Email    string `json:"email"`
+			Disabled *bool  `json:"disabled"`
+		}
+		if err := read(r, &in); err != nil {
+			bad(w, err)
+			return
+		}
+		if in.Disabled == nil {
+			bad(w, errors.New("要給 disabled(true 停用、false 啟用)"))
+			return
+		}
+		reply(w, true, a.Svc.SetUserDisabled(p, in.Email, *in.Disabled))
+	}))
+	mux.HandleFunc("POST /api/admin/users/oauth-revoke", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
+		var in struct {
+			Email string `json:"email"`
+		}
+		if err := read(r, &in); err != nil {
+			bad(w, err)
+			return
+		}
+		n, err := a.Svc.RevokeUserOAuth(p, in.Email)
+		reply(w, map[string]int{"revoked": n}, err)
 	}))
 	mux.HandleFunc("GET /api/admin/tokens", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		l, err := a.Svc.ListTokens(p)

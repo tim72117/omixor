@@ -47,7 +47,7 @@ func (s *Service) ListChannelMessages(p *model.Principal, org, id string, in Mes
 		if err != nil {
 			return nil, err
 		}
-		if l, err = s.outMessages(l); err != nil {
+		if l, err = s.outMessages(restrictMessages(p, l)); err != nil {
 			return nil, err
 		}
 		return &MessagePage{Messages: l, HasMore: more}, nil
@@ -68,7 +68,7 @@ func (s *Service) ListChannelMessages(p *model.Principal, org, id string, in Mes
 			out = append(out, m)
 		}
 	}
-	if out, err = s.outMessages(out); err != nil {
+	if out, err = s.outMessages(restrictMessages(p, out)); err != nil {
 		return nil, err
 	}
 	return &MessagePage{Messages: out, HasMore: more}, nil
@@ -224,6 +224,7 @@ func (s *Service) ChannelInbox(p *model.Principal, org, who string) (*ChannelInb
 		return nil, err
 	}
 	authors := []string{target}
+	msgs = restrictMessages(p, msgs)
 	for _, m := range msgs {
 		authors = append(authors, m.Author)
 	}

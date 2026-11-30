@@ -1,0 +1,327 @@
+// 右側事件詳情:頁首、狀態步驟、影響、AI 摘要、時間軸、受影響的服務、檢討報告(相關告警、後續工作是範例資料,在 samples/incidents/)
+// (Swift 的 IncDetailView、IncTimeline、IncPostmortem)
+import { AutoTextarea } from "../../components/AutoTextarea";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { action, tool, useRun } from "../../api";
+import { ActorAvatar, ActorLabel } from "../../components/Avatar";
+import { AIBadge } from "../../components/Badge";
+import { Card, cardClass } from "../../components/Card";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorText } from "../../components/ErrorText";
+import { Icon } from "../../components/Icon";
+import { IconButton } from "../../components/IconButton";
+import { Flow } from "../../components/Layout";
+import { MetricTile } from "../../components/MetricTile";
+import { Modal } from "../../components/Modal";
+import { Pill } from "../../components/Pill";
+import { Segmented } from "../../components/Segmented";
+import { copyText, useCopied } from "../../lib/clipboard";
+import { color } from "../../lib/color";
+import { useDirectory } from "../../lib/directory";
+import { hm, tOrNow } from "../../lib/format";
+import { useNow } from "../../lib/hooks";
+import { INC_STATUSES, INC_STATUS_COLOR, INC_STATUS_ICON, INC_STATUS_LABEL, type Incident, type IncidentEvent, type IncidentStatus } from "../../models";
+import css from "./incidents.module.css";
+import {
+  KIND_COLOR, KIND_ICON, KIND_LABEL, ServiceChip, SevBadge, StatusPill, ackDelay, aiSummary, durationOf, fmtDateTime, fmtDay, fmtDuration, fmtShort,
+  isAI, isActive, isKey, isPerson, nextStatus, postmortem, postmortemMarkdown, sevLabel, sortedTimeline, stepOf, useInc,
+} from "./incSupport";
+import { StatusDot } from "../../components/StatusDot";
+
+export function IncDetail({ id }: { id: string }) {
+  const { incidents } = useInc();
+  const inc = incidents.find((i) => i.id === id);
+  const [tab, setTab] = useState<"overview" | "postmortem">("overview");
+  const ref = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWide(el.clientWidth >= 780));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [inc ? 1 : 0]);
+  if (!inc) return <EmptyState title="找不到事件" icon="questionmark.circle" />;
+  return (
+    <div ref={ref} className={"page-inner " + css.detail}>
+      <Header inc={inc} />
+      <Stepper inc={inc} />
+      {inc.status === "resolved" && (
+        <div className={css.tabSeg}><Segmented value={tab} onChange={setTab} options={[{ value: "overview", label: "事件詳情" }, { value: "postmortem", label: "檢討報告" }]} /></div>
+      )}
+      {inc.status === "resolved" && tab === "postmortem" ? <PostmortemView inc={inc} /> : wide ? (
+        <div className={"row " + css.wideRow}>
+          <div className={"col grow " + css.gap16}><Impact inc={inc} /><AISummary inc={inc} /><Timeline inc={inc} /></div>
+          <div className={"col " + css.gap16 + " " + css.sideCol}><Services inc={inc} /></div>
+        </div>
+      ) : (
+        <div className={"col " + css.gap16}><Impact inc={inc} /><AISummary inc={inc} /><Services inc={inc} /><Timeline inc={inc} /></div>
+      )}
+    </div>
+  );
+}
+
+function Header({ inc }: { inc: Incident }) {
+  const now = useNow(30000);
+  const ack = ackDelay(inc);
+  const meta = (label: string, value: string, icon: string) => (
+    <span className="row gap4"><Icon name={icon} size={11} className="muted" /><span className="caption muted">{label}</span><span className={"num fw-medium"}>{value}</span></span>
+  );
+  return (
+    <div className={"col gap8 " + css.gap10}>
+      <div className="row gap8">
+        <SevBadge sev={inc.sev} large />
+        <span className={"mono muted " + css.selectable}>{inc.id}</span>
+        <StatusPill status={inc.status} />
+        <div className="grow" />
+        <IconButton icon="doc.on.doc" size={13} title="複製事件標題" onClick={() => copyText(`${inc.id} ${sevLabel(inc.sev)} ${inc.title}(${INC_STATUS_LABEL[inc.status]})`)} />
+      </div>
+      <div className={"h2 " + css.title + " " + css.selectable}>{inc.title}</div>
+      <Flow gap={18}>
+        {meta("開始", fmtDateTime(inc.startedAt), "clock")}
+        {meta(isActive(inc) ? "已持續" : "總時長", fmtDuration(durationOf(inc, now)), "timer")}
+        {inc.resolvedAt && meta("解決", fmtDateTime(inc.resolvedAt), "checkmark.circle")}
+        <span className="row gap6"><span className="caption muted">指揮官</span><span className={"fw-medium"}><ActorLabel inline actor={{ kind: "person", id: inc.commander }} /></span></span>
+        {ack != null && meta("首次回應", fmtDuration(ack), "hand.raised")}
+      </Flow>
+    </div>
+  );
+}
+
+function Stepper({ inc }: { inc: Incident }) {
+  const [pending, setPending] = useState<IncidentStatus>();
+  const [note, setNote] = useState("");
+  const { busy, error, run } = useRun();
+  const cur = stepOf(inc.status);
+  const next = nextStatus(inc.status);
+  const confirm = () => run(async () => {
+    if (!pending) return;
+    const tt = note.trim();
+    await tool("incident_update", { incident_id: inc.id, status: pending, ...(tt ? { note: `狀態改為「${INC_STATUS_LABEL[pending]}」:${tt}` } : {}) });
+    setPending(undefined);
+  });
+  return (
+    <div className={cardClass + " row wrap " + css.stepper}>
+      <div className={"row grow " + css.stepTrack}>
+        {INC_STATUSES.map((s, i) => {
+          const c = color(INC_STATUS_COLOR[s]);
+          return (
+            <Fragment key={s}>
+              {i > 0 && <div className={css.conn} style={i <= cur ? { background: `color-mix(in srgb, ${c} 80%, transparent)` } : undefined} />}
+              <button className={"row gap6 " + css.stepBtn} title={s === inc.status ? "目前狀態" : `把狀態改為「${INC_STATUS_LABEL[s]}」`}
+                onClick={() => { if (s !== inc.status) { setPending(s); setNote(""); } }}>
+                <span className={css.stepDot} style={i <= cur ? { background: c, borderColor: c } : undefined}>
+                  {i < cur ? <Icon name="checkmark" size={11} color="white" /> : i === cur ? <Icon name={INC_STATUS_ICON[s]} size={11} color="white" /> : <span className={"muted " + css.xs + " " + css.bold}>{i + 1}</span>}
+                </span>
+                <span className={css.nowrap + (i === cur ? " " + css.bold : i < cur ? "" : " " + css.fg2)} style={i === cur ? { color: c } : undefined}>{INC_STATUS_LABEL[s]}</span>
+              </button>
+            </Fragment>
+          );
+        })}
+      </div>
+      {next && (
+        <button className={"btn small " + css.white} style={{ background: color(INC_STATUS_COLOR[next]), borderColor: color(INC_STATUS_COLOR[next]) }} onClick={() => { setPending(next); setNote(""); }}>
+          <Icon name="arrow.right.circle.fill" size={12} />推進到{INC_STATUS_LABEL[next]}
+        </button>
+      )}
+      <Modal open={!!pending} onClose={() => setPending(undefined)} width={400} title={pending ? `把狀態改為「${INC_STATUS_LABEL[pending]}」?` : ""}>
+        <span className="muted">{pending === "resolved" ? "解決後會開始計算 MTTR,並可產生檢討報告。" : "變更會記錄在時間軸上。"}</span>
+        <input className="input" autoFocus placeholder="補充說明(選填)" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && confirm()} />
+        <ErrorText>{error}</ErrorText>
+        <div className={"row gap8 " + css.endRow}>
+          <button className="btn" onClick={() => setPending(undefined)}>取消</button>
+          <button className="btn primary" disabled={busy} onClick={confirm}>{pending === "resolved" ? "標記為已解決" : "更新狀態"}</button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+const Impact = ({ inc }: { inc: Incident }) => (
+  <Card title="影響範圍"><span className={css.impact + (inc.impact ? "" : " " + css.fg2)}>{inc.impact || "尚未描述影響範圍。"}</span></Card>
+);
+
+function AISummary({ inc }: { inc: Incident }) {
+  const { services } = useInc();
+  const dir = useDirectory();
+  const { error, run } = useRun();
+  const draft = aiSummary(inc, services, dir);
+  return (
+    <div className={"col gap8 " + css.aiBox}>
+      <div className="row gap6">
+        <Icon name="sparkles" size={14} color="var(--purple)" />
+        <span className={"h3 " + css.h3md}>AI 摘要</span>
+        <div className="grow" />
+        <span className={"caption " + css.aiNote}>由 AI 依時間軸整理</span>
+        <IconButton icon="arrow.clockwise" size={13} title="依最新時間軸重新整理" onClick={() => run(() => tool("incident_update", { incident_id: inc.id, ai_summary: draft }))} />
+      </div>
+      <div className={css.para}>{inc.aiSummary ?? draft}</div>
+      {!inc.aiSummary && <span className="caption muted">尚未儲存摘要,以上為即時草稿。</span>}
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+function Services({ inc }: { inc: Incident }) {
+  return (
+    <Card title="受影響的服務">
+      {inc.services.length === 0 ? <span className="muted">未指定</span> : <Flow>{inc.services.map((s) => <ServiceChip key={s} id={s} />)}</Flow>}
+    </Card>
+  );
+}
+
+// MARK: - 時間軸
+
+type Filter = "all" | "people" | "ai" | "key";
+
+function Timeline({ inc }: { inc: Incident }) {
+  const dir = useDirectory();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [newest, setNewest] = useState(false);
+  const [draft, setDraft] = useState("");
+  const { busy, error, run } = useRun();
+  const base = sortedTimeline(inc).filter((e) => filter === "all" || (filter === "people" ? isPerson(e.actor) : filter === "ai" ? isAI(e.actor) || e.kind === "aiFinding" : isKey(e.kind)));
+  const events = newest ? [...base].reverse() : base;
+  const submit = () => run(async () => {
+    const tt = draft.trim();
+    if (!tt) return;
+    await action("incident_note", { id: inc.id, text: tt });
+    setDraft("");
+  });
+  return (
+    <Card>
+      <div className="row gap8">
+        <span className={"h3 " + css.h3md}>時間軸</span>
+        <span className="caption muted">{inc.timeline.length} 筆</span>
+        <div className="grow" />
+        <select className="select" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+          <option value="all">全部</option><option value="people">人員</option><option value="ai">AI</option><option value="key">重要節點</option>
+        </select>
+        <IconButton icon={newest ? "arrow.up" : "arrow.down"} size={13} title={newest ? "目前最新在上" : "目前依時間先後"} onClick={() => setNewest(!newest)} />
+      </div>
+      <div className={"row gap12 muted " + css.xs}>
+        <span className="row gap4"><StatusDot c="var(--accent)" size={7} />人員</span>
+        <span className="row gap4"><StatusDot c="purple" size={7} />AI</span>
+        <span className="row gap4"><StatusDot c="gray" size={7} />系統</span>
+      </div>
+      {events.length === 0 ? (
+        <div className={"muted " + css.emptyTl}>{inc.timeline.length ? "這個篩選條件下沒有紀錄。" : "時間軸還沒有任何紀錄。"}</div>
+      ) : (
+        <div className="col">
+          {events.map((e, i) => (
+            <TimelineRow key={e.id} e={e} start={inc.startedAt} first={i === 0} last={i === events.length - 1}
+              showDay={i === 0 || new Date(e.date).toDateString() !== new Date(events[i - 1].date).toDateString()} />
+          ))}
+        </div>
+      )}
+      <div className={"row gap8 " + css.composer}>
+        <ActorAvatar actor={{ kind: "person", id: dir.me }} size={24} />
+        <AutoTextarea className="grow" ariaLabel="新增備註" minRows={1} value={draft}
+          placeholder="新增備註,例如目前處置或觀察…(⌘↩ 送出)" onChange={setDraft}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }} />
+        <button className="btn primary" disabled={!draft.trim() || busy} onClick={submit}><Icon name="paperplane.fill" size={12} />送出</button>
+      </div>
+      <ErrorText>{error}</ErrorText>
+    </Card>
+  );
+}
+
+function TimelineRow({ e, start, first, last, showDay }: { e: IncidentEvent; start: string; first: boolean; last: boolean; showDay: boolean }) {
+  const dir = useDirectory();
+  const ai = isAI(e.actor) || e.kind === "aiFinding";
+  const node = color(ai ? "purple" : KIND_COLOR[e.kind]);
+  const d = (tOrNow(e.date) - tOrNow(start)) / 1000;
+  const offset = d >= 0 ? `+${fmtShort(d)}` : `−${fmtShort(-d)}`;
+  return (
+    <div className={"row " + css.tlRow}>
+      <div className={"col " + css.tlTime}>
+        {showDay && <span className={"faint " + css.xs}>{fmtDay(new Date(e.date))}</span>}
+        <span className={"caption num fw-medium"}>{hm(e.date)}</span>
+        <span className={"faint num " + css.xs}>{offset}</span>
+      </div>
+      <div className={"col " + css.tlRail}>
+        <div className={css.railTop + (first ? " " + css.clear : "")} />
+        <span className={css.node} style={{ background: node }}>
+          <Icon name={KIND_ICON[e.kind]} size={11} color="white" />
+        </span>
+        <div className={css.railBottom + (last ? " " + css.clear : "")} />
+      </div>
+      <div className={"col grow" + (last ? "" : " " + css.pb12)}>
+        <div className={"col gap4 " + (ai ? css.aiEvent + (e.kind === "aiFinding" ? " " + css.finding : "") : css.plainEvent)}>
+          <div className="row gap6">
+            <ActorAvatar actor={e.actor} size={16} />
+            <span className={"caption ellipsis " + css.bold + (ai ? " " + css.purple : "")}>{dir.name(e.actor)}</span>
+            {e.kind === "aiFinding" ? <AIBadge text="AI 發現" /> : (
+              <>
+                <Pill text={KIND_LABEL[e.kind]} color={KIND_COLOR[e.kind]} />
+                {isAI(e.actor) && <AIBadge />}
+              </>
+            )}
+          </div>
+          <div className={css.evText + (e.kind === "status" ? " fw-medium" : "")}>{e.text}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// MARK: - 檢討報告
+
+function PostmortemView({ inc }: { inc: Incident }) {
+  const { services } = useInc();
+  const dir = useDirectory();
+  const pm = postmortem(inc, services, dir);
+  const [copied, copy] = useCopied();
+  const section = (title: string, icon: string, body: React.ReactNode) => (
+    <Card><span className={"row gap6 h3 " + css.h3md}><Icon name={icon} size={14} />{title}</span>{body}</Card>
+  );
+  const para = (s: string) => <div className={css.para}>{s}</div>;
+  const bullets = (xs: string[], c: string) => (
+    <div className="col gap4">{xs.map((x) => <span key={x} className={"row gap6 " + css.baseline}><span className={css.bullet} style={{ background: color(c) }} />{x}</span>)}</div>
+  );
+  return (
+    <div className={"col " + css.gap16}>
+      <div className={"row gap8 " + css.pmBanner}>
+        <Icon name="sparkles" size={18} color="var(--purple)" />
+        <div className="col grow"><span className={"h3 " + css.h3md}>檢討報告草稿</span><span className="caption muted">由 AI 依時間軸起草,請指揮官確認後再發布。</span></div>
+        <button className="btn" onClick={() => copy("md", postmortemMarkdown(pm, `${inc.id} ${inc.title}`))}>
+          <Icon name={copied ? "checkmark" : "doc.on.clipboard"} size={12} />{copied ? "已複製" : "複製為 Markdown"}
+        </button>
+      </div>
+      <div className="grid g3">
+        <MetricTile title="總時長" value={fmtShort(durationOf(inc))} icon="timer" tint="blue" />
+        <MetricTile title="首次回應" value={fmtShort(ackDelay(inc))} icon="hand.raised" tint="orange" />
+        <MetricTile title="AI 參與" value={`${inc.timeline.filter((e) => isAI(e.actor)).length} 則`} icon="sparkles" tint="purple" />
+      </div>
+      {section("摘要", "doc.text", para(pm.summary))}
+      {section("影響", "person.3", para(pm.impact))}
+      {section("時間軸", "clock", pm.timeline.length === 0 ? para("沒有時間軸紀錄。") : (
+        <div className="col gap6">
+          {pm.timeline.map(([d, who, text], i) => (
+            <div key={i} className={"row gap8 " + css.baseline}>
+              <span className={"caption num muted " + css.pmDate}>{fmtDateTime(d)}</span>
+              <span className={"caption ellipsis " + css.pmWho}>{who}</span>
+              <span>{text}</span>
+            </div>
+          ))}
+        </div>
+      ))}
+      {section("根本原因", "scope", para(pm.rootCause))}
+      <div className={"grid g2 " + css.g2Wide}>
+        {section("做得好的地方", "hand.thumbsup", bullets(pm.wentWell, "green"))}
+        {section("可以改進的地方", "arrow.up.forward.circle", bullets(pm.improve, "orange"))}
+      </div>
+      {section("行動項目", "checklist", (
+        <div className="col gap6">
+          {pm.actions.map(([title, st, exists]) => (
+            <div key={title} className="row gap8">
+              <Icon name={exists ? "checkmark.square" : "square"} size={13} className="muted" />
+              <span className="grow">{title}</span>
+              {exists ? <Pill text={st} color="blue" /> : <AIBadge text="AI 建議" />}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

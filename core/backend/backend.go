@@ -140,6 +140,10 @@ type Backend interface {
 	// ChannelInbox 提到 who(me、agent:<id>、user:<email>)的未讀訊息(新的在前最多 20 則)與它所在頻道的未讀數
 	ChannelInbox(org, who string) (*service.ChannelInbox, error)
 
+	// 動態牆(權限與可見性同 service/activity.go:組織成員;角色身分不行)。實作在 activity.go
+	ListActivity(org string, q model.ActivityQuery) (*model.ActivityPage, error)
+	PostActivity(org string, in model.ActivityInput) (*model.ActivityItem, error)
+
 	// 事件(權限同 service/incident.go:成員看、宣告、更新;匯入要組織管理員)。實作在 incident.go
 	ListIncidents(org string) ([]model.Incident, error)
 	GetIncident(org, id string) (*model.Incident, error) // 不分大小寫

@@ -250,5 +250,5 @@ func (s *Service) presentItems(p *model.Principal, org string, issue *model.Issu
 	if err := s.checkEvidence(p, org, issue, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return restrictItems(p, out), nil // 證據查核之後才遮:查核看的是原值
 }

@@ -200,7 +200,7 @@ struct MainToolbar: ToolbarContent {
     static let rangeSections: Set<AppSection> = [.overview, .infrastructure, .monitoring]
 
     var body: some ToolbarContent {
-        // 同 web 版(console/ui/src/App.tsx 的 ENV_SECTIONS、RANGE_SECTIONS):只有會讀環境、時間範圍的區塊才顯示切換;
+        // 同 web 版(web/src/App.tsx 的 ENV_SECTIONS、RANGE_SECTIONS):只有會讀環境、時間範圍的區塊才顯示切換;
         // Issue、文件櫃、自動化等的資料屬於組織,和環境無關
         ToolbarItemGroup(placement: .principal) {
             if Self.envSections.contains(app.section) {

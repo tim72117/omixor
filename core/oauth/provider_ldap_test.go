@@ -8,24 +8,19 @@ import (
 	"strings"
 	"testing"
 
-	"omixor-core/ldapauth"
+	"omixor-core/ldapauth/ldaptest"
 )
 
 // 同意畫面的 LDAP 帳號密碼登入:確認頁、失敗鎖定、CSRF 與跨站、沒啟用時畫面和分派都不變
 
-type ldapDir struct{ calls int }
-
-func (d *ldapDir) Authenticate(u, p string) (*ldapauth.Identity, error) {
-	d.calls++
-	if u == "amy" && p == "pw-amy" {
-		return &ldapauth.Identity{ID: "amy", Name: "Amy", Email: "amy@corp.test"}, nil
-	}
-	return nil, ldapauth.ErrInvalidCredentials
+// amyDir 只有 amy 一個帳號的假目錄
+func amyDir() *ldaptest.Directory {
+	return &ldaptest.Directory{Users: map[string]ldaptest.Entry{"amy": {PW: "pw-amy", Name: "Amy", Mail: "amy@corp.test"}}}
 }
 
 var txnRE = regexp.MustCompile(`name="txn" value="([^"]+)"`)
 
-func newLDAPEnv(t *testing.T, dir *ldapDir) *providerEnv {
+func newLDAPEnv(t *testing.T, dir *ldaptest.Directory) *providerEnv {
 	e := newProviderEnv(t)
 	if dir != nil {
 		e.svc.LDAP = dir
@@ -42,7 +37,7 @@ func (e *providerEnv) ldapLogin(user, pw string) *httptest.ResponseRecorder {
 }
 
 func TestLDAPProviderConfirmFlow(t *testing.T) {
-	dir := &ldapDir{}
+	dir := amyDir()
 	e := newLDAPEnv(t, dir)
 	_, page := e.consent()
 	for _, want := range []string{`name="ldap_username"`, `type="password" name="ldap_password"`, `value="ldap"`, `name="pairing_code"`} {
@@ -97,20 +92,20 @@ func TestLDAPProviderConfirmFlow(t *testing.T) {
 }
 
 func TestLDAPProviderCSRFAndLockout(t *testing.T) {
-	dir := &ldapDir{}
+	dir := amyDir()
 	e := newLDAPEnv(t, dir)
 	e.consent()
 	// CSRF 不對:不碰目錄
 	form := e.authForm("forged", url.Values{"ldap_username": {"amy"}, "ldap_password": {"pw-amy"}, "via": {"ldap"}})
-	if w := e.serve(e.h, "POST", "/oauth/authorize", form.Encode()); w.Code != 403 || dir.calls != 0 {
-		t.Fatalf("CSRF:%d calls=%d", w.Code, dir.calls)
+	if w := e.serve(e.h, "POST", "/oauth/authorize", form.Encode()); w.Code != 403 || dir.Calls != 0 {
+		t.Fatalf("CSRF:%d calls=%d", w.Code, dir.Calls)
 	}
 	for i := 0; i < 5; i++ {
 		e.ldapLogin("amy", "nope")
 	}
 	w := e.ldapLogin("amy", "pw-amy")
-	if w.Code != 429 || w.Header().Get("Retry-After") == "" || dir.calls != 5 {
-		t.Fatalf("要鎖定且不再問目錄:%d calls=%d %s", w.Code, dir.calls, w.Body.String())
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" || dir.Calls != 5 {
+		t.Fatalf("要鎖定且不再問目錄:%d calls=%d %s", w.Code, dir.Calls, w.Body.String())
 	}
 }
 

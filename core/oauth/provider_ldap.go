@@ -14,8 +14,6 @@ import (
 type LDAPProvider struct {
 	Svc    *service.Service
 	Public string // 對外網址(不含結尾斜線)
-	// Settings 目前的目錄設定與是否啟用;nil = 用 service 啟動時的設定(伺服器)。宿主的設定可以在執行中改(console)
-	Settings func() (service.LDAPSettings, bool)
 }
 
 const (
@@ -24,11 +22,11 @@ const (
 	ldapKind      = "ldap-confirm"
 )
 
+// confirmKind 確認交易的命名空間帶著驗證密碼時的 LDAP 設定世代:確認前設定改了,這筆交易就查不到(確認頁失效)
+func confirmKind(generation string) string { return ldapKind + generation }
+
+// settings 目錄設定(service 啟動時的)與是否啟用
 func (p *LDAPProvider) settings() (service.LDAPSettings, bool) {
-	if p.Settings != nil {
-		set, ok := p.Settings()
-		return set, ok && set.Dir != nil
-	}
 	set := p.Svc.LDAPSettings()
 	return set, set.Dir != nil
 }
@@ -61,19 +59,15 @@ func (p *LDAPProvider) Check(string) []Problem {
 	if p.Enabled() {
 		return []Problem{{Level: Info, Msg: "LDAP 帳號密碼登入已啟用"}}
 	}
-	how := "設 OMIXOR_LDAP_URL"
-	if p.Settings != nil { // 宿主的目錄設定可以在執行中改(console)
-		how = "在認證設定啟用 LDAP,不必重啟"
-	}
-	return []Problem{{Level: Info, Msg: "LDAP 登入沒有啟用(要用就" + how + ")"}}
+	return []Problem{{Level: Info, Msg: "LDAP 登入沒有啟用(要用就設 OMIXOR_LDAP_URL)"}}
 }
 
 // Start 驗證帳號密碼;通過回確認頁,帳密或帳號的問題重新顯示同意畫面
 func (p *LDAPProvider) Start(w http.ResponseWriter, r *http.Request, t Txn) (Outcome, error) {
 	d := detail(r)
 	d["via"] = "ldap"
-	set, ok := p.settings()
-	if !ok {
+	set, generation := p.Svc.LDAPSnapshot()
+	if set.Dir == nil {
 		return Outcome{}, &service.OAuthError{Status: 400, Code: "invalid_request", Desc: "這個伺服器沒有啟用 LDAP 登入"}
 	}
 	username := strings.TrimSpace(t.Form.Get(ldapUserField))
@@ -94,7 +88,11 @@ func (p *LDAPProvider) Start(w http.ResponseWriter, r *http.Request, t Txn) (Out
 		}
 		return Outcome{Retry: e.Msg, RetryStatus: e.Code}, nil
 	}
-	page, err := p.Svc.StartOAuthConfirm(ldapKind, t.Checked, t.Req.CodeChallenge, t.Req.State, t.Grant, browserSecret(r), u)
+	if _, now := p.Svc.LDAPSnapshot(); now != generation { // 驗證途中換了目錄或停用
+		d["pairing_result"] = "ldap_failed"
+		return Outcome{Retry: service.ErrLDAPChanged.Msg, RetryStatus: service.ErrLDAPChanged.Code}, nil
+	}
+	page, err := p.Svc.StartOAuthConfirm(confirmKind(generation), t.Checked, t.Req.CodeChallenge, t.Req.State, t.Grant, browserSecret(r), u)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -114,7 +112,8 @@ func (p *LDAPProvider) Confirm() http.Handler {
 		if !ok {
 			return
 		}
-		res, err := p.Svc.FinishOAuthConfirm(ldapKind, token, browserSecret(r), allow, map[string]any{"via": "ldap"})
+		_, generation := p.Svc.LDAPSnapshot()
+		res, err := p.Svc.FinishOAuthConfirm(confirmKind(generation), token, browserSecret(r), allow, map[string]any{"via": "ldap"})
 		if err != nil {
 			confirmFailed(w, r, res, err)
 			return

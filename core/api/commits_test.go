@@ -7,12 +7,11 @@ import (
 	"omixor-core/client"
 	"omixor-core/model"
 	"omixor-core/service"
+	"omixor-core/testutil"
 )
 
 // commits API(ISS-69):回報、查詢、同步位置、Issue 的連結清單、手動連結與取消;錯誤碼;角色憑證與外部組織;受限專案隱藏連結。
 // 同時走過 core/client 與 backend.Remote 用到的每個方法。
-
-func sha40(c byte) string { return strings.Repeat(string(c), 40) }
 
 func TestCommitsAPI(t *testing.T) {
 	e := newEnv(t)
@@ -27,12 +26,12 @@ func TestCommitsAPI(t *testing.T) {
 	k := iss.Key
 
 	res, err := alice.ReportCommits("lab", service.CommitReport{Repo: "github:Acme/App", Source: "cli", Commits: []service.CommitInput{
-		{SHA: sha40('a'), Subject: "Fixes " + k + " and ISS-77"}, {SHA: sha40('b'), Subject: "other"}}})
+		{SHA: testutil.Sha40('a'), Subject: "Fixes " + k + " and ISS-77"}, {SHA: testutil.Sha40('b'), Subject: "other"}}})
 	if err != nil || res.Reported != 2 || res.Created != 2 || len(res.Linked) != 1 || res.Linked[0].Issue != k || res.Linked[0].Kind != "fixes" || len(res.Unmatched) != 1 || res.Unmatched[0] != "ISS-77" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	// 冪等
-	if res, err = alice.ReportCommits("lab", service.CommitReport{Repo: "github:acme/app", Commits: []service.CommitInput{{SHA: sha40('a'), Subject: "Fixes " + k}}}); err != nil || res.Created != 0 || len(res.Linked) != 0 {
+	if res, err = alice.ReportCommits("lab", service.CommitReport{Repo: "github:acme/app", Commits: []service.CommitInput{{SHA: testutil.Sha40('a'), Subject: "Fixes " + k}}}); err != nil || res.Created != 0 || len(res.Linked) != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	// 錯誤碼
@@ -42,13 +41,13 @@ func TestCommitsAPI(t *testing.T) {
 	if _, err := alice.ReportCommits("lab", service.CommitReport{Repo: "a/b"}); status(err) != 400 {
 		t.Fatal(err)
 	}
-	if _, err := alice.ReportCommits("o2", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('a'), Subject: "x"}}}); status(err) != 403 {
+	if _, err := alice.ReportCommits("o2", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('a'), Subject: "x"}}}); status(err) != 403 {
 		t.Fatal("不是成員 403", err)
 	}
 
 	// 查詢與同步位置
 	q, err := bob.QueryCommits("lab", service.CommitQueryInput{Repo: "ACME/app", Query: "fixes"})
-	if err != nil || q.Total != 1 || q.Commits[0].SHA != sha40('a') || len(q.Commits[0].Issues) != 1 || q.Commits[0].Issues[0].Issue != k || q.Commits[0].URL == "" {
+	if err != nil || q.Total != 1 || q.Commits[0].SHA != testutil.Sha40('a') || len(q.Commits[0].Issues) != 1 || q.Commits[0].Issues[0].Issue != k || q.Commits[0].URL == "" {
 		t.Fatalf("%+v %v", q, err)
 	}
 	if q, err = bob.QueryCommits("lab", service.CommitQueryInput{Issue: k, Limit: 5}); err != nil || q.Total != 1 {
@@ -70,17 +69,17 @@ func TestCommitsAPI(t *testing.T) {
 	if err != nil || l.Total != 1 || l.Issue != k || l.Commits[0].SHA7 != "aaaaaaa" || l.Commits[0].Kind != "fixes" {
 		t.Fatalf("%+v %v", l, err)
 	}
-	v, err := bob.LinkIssueCommit("lab", k, service.CommitLinkInput{Repo: "acme/app", SHA: sha40('c'), Kind: "found_in", Note: "v1"})
+	v, err := bob.LinkIssueCommit("lab", k, service.CommitLinkInput{Repo: "acme/app", SHA: testutil.Sha40('c'), Kind: "found_in", Note: "v1"})
 	if err != nil || v.Kind != "found_in" || v.Origin != "manual" || v.Issue != k || v.LinkedBy != "bob@example.com" || v.LinkedByActor == nil {
 		t.Fatalf("%+v %v", v, err)
 	}
-	if _, err := bob.LinkIssueCommit("lab", "ISS-404", service.CommitLinkInput{Repo: "acme/app", SHA: sha40('c')}); status(err) != 404 {
+	if _, err := bob.LinkIssueCommit("lab", "ISS-404", service.CommitLinkInput{Repo: "acme/app", SHA: testutil.Sha40('c')}); status(err) != 404 {
 		t.Fatal(err)
 	}
 	if err := bob.UnlinkIssueCommit("lab", k, service.CommitUnlinkInput{Repo: "acme/app", SHA: "ccccccc"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := bob.UnlinkIssueCommit("lab", k, service.CommitUnlinkInput{Repo: "acme/app", SHA: sha40('c')}); status(err) != 404 {
+	if err := bob.UnlinkIssueCommit("lab", k, service.CommitUnlinkInput{Repo: "acme/app", SHA: testutil.Sha40('c')}); status(err) != 404 {
 		t.Fatal(err)
 	}
 	if l, _ = bob.ListIssueCommits("lab", k, 0); l.Total != 1 {
@@ -104,18 +103,18 @@ func TestCommitsAPI(t *testing.T) {
 	role.Token = func() string { return cred }
 	for name, f := range map[string]func() error{
 		"report": func() error {
-			_, err := role.ReportCommits("lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('d'), Subject: "x"}}})
+			_, err := role.ReportCommits("lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('d'), Subject: "x"}}})
 			return err
 		},
 		"query": func() error { _, err := role.QueryCommits("lab", service.CommitQueryInput{}); return err },
 		"sync":  func() error { _, err := role.GetRepoSync("lab", "acme/app"); return err },
 		"list":  func() error { _, err := role.ListIssueCommits("lab", k, 10); return err },
 		"link": func() error {
-			_, err := role.LinkIssueCommit("lab", k, service.CommitLinkInput{Repo: "a/b", SHA: sha40('d')})
+			_, err := role.LinkIssueCommit("lab", k, service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('d')})
 			return err
 		},
 		"unlink": func() error {
-			return role.UnlinkIssueCommit("lab", k, service.CommitUnlinkInput{Repo: "a/b", SHA: sha40('a')})
+			return role.UnlinkIssueCommit("lab", k, service.CommitUnlinkInput{Repo: "a/b", SHA: testutil.Sha40('a')})
 		},
 	} {
 		if st := status(f()); st != 401 && st != 403 {
@@ -139,11 +138,11 @@ func TestCommitsAPIRestrictedProject(t *testing.T) {
 	if err != nil || sec.Key != "SEC-1" {
 		t.Fatalf("%+v %v", sec, err)
 	}
-	res, err := alice.ReportCommits("lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('a'), Subject: "Fixes SEC-1, SEC-42"}}})
+	res, err := alice.ReportCommits("lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('a'), Subject: "Fixes SEC-1, SEC-42"}}})
 	if err != nil || len(res.Linked) != 0 || len(res.Unmatched) != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
-	res, err = boss.ReportCommits("lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('b'), Subject: "Fixes SEC-1"}}})
+	res, err = boss.ReportCommits("lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('b'), Subject: "Fixes SEC-1"}}})
 	if err != nil || len(res.Linked) != 1 || res.Linked[0].Issue != "SEC-1" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -155,7 +154,7 @@ func TestCommitsAPIRestrictedProject(t *testing.T) {
 	if _, err := alice.QueryCommits("lab", service.CommitQueryInput{Issue: "SEC-1"}); status(err) != 404 {
 		t.Fatal(err)
 	}
-	if _, err := alice.LinkIssueCommit("lab", "SEC-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')}); status(err) != 404 {
+	if _, err := alice.LinkIssueCommit("lab", "SEC-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')}); status(err) != 404 {
 		t.Fatal(err)
 	}
 	q, err := alice.QueryCommits("lab", service.CommitQueryInput{Repo: "a/b"})

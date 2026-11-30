@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"maps"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"sync"
 
 	"omixor-core/backend"
+	"omixor-core/config"
 	"omixor-core/httperr"
 	"omixor-core/model"
 	"omixor-core/service"
@@ -58,7 +58,7 @@ var unifiedInstructions = "This is omixor's unified MCP entry point: one connect
 	"Every result also carries _meta[\"omixor/server\"] ({name, origin, version, env}) identifying which server answered. " +
 	"When connected with an OAuth grant, the connection is account-level and each call is checked against your current organization membership. " +
 	"By default an OAuth grant is read-only (scope mcp:read): only read tools are available. If you explicitly granted read-write (scope mcp:write), a limited set of collaboration write tools is also available " +
-	"(issue_create, report_problem, issue_update, issue_accept, issue_decision_add, issue_decision_answer, issue_decision_to_issue, issue_item_add, issue_item_update, issue_item_report, issue_item_promote, doc_save, channel_create, channel_post, agent_task_report), " +
+	"(issue_create, report_problem, issue_update, issue_accept, issue_decision_add, issue_decision_answer, issue_decision_withdraw, issue_decision_reopen, issue_decision_to_issue, issue_item_add, issue_item_update, issue_item_report, issue_item_promote, doc_save, channel_create, channel_post, agent_task_report, activity_post), " +
 	"with your own organization permissions and never server-administrator powers. " +
 	"If you explicitly granted the organization-admin option (scope mcp:admin, which includes read-write; only organization admins can grant it), the organization-structure tools are also available " +
 	"(agent_upsert, chain_save, project_save, cabinet_layout_save, incident_declare, incident_update); each call is checked against your current role in the organization named by org, so it fails unless you are an admin of that organization right now. " +
@@ -189,7 +189,7 @@ func UnifiedEndpoint(cfg UnifiedEndpointConfig) http.Handler {
 		allow[k] = true
 	}
 	extra := map[string]bool{}
-	for _, t := range cfg.Tools {
+	for _, t := range append(ModuleTools(cfg.Tools, hostToolList(cfg.HostTools)), cfg.Tools...) {
 		srv.Add(t)
 		n := t.Def["name"].(string)
 		allow[n] = true
@@ -330,7 +330,7 @@ func serverIdentity(publicURL string, cloud bool, r *http.Request) map[string]an
 		name = cleanHost(u.Host)
 		origin = u.Scheme + "://" + name
 		https = u.Scheme == "https"
-		loopback = isLoopbackHost(u.Hostname())
+		loopback = config.IsLoopbackGeneral(u.Hostname())
 	} else if r != nil {
 		name = cleanHost(r.Host)
 		scheme := "http"
@@ -363,15 +363,4 @@ func cleanHost(h string) string {
 		h = h[:255]
 	}
 	return h
-}
-
-// isLoopbackHost reports whether h is "localhost", a *.localhost name or a loopback IP literal (127.0.0.0/8, ::1).
-// A hostname that merely starts with "127." (for example 127.example.com) is not loopback.
-func isLoopbackHost(h string) bool {
-	h = strings.ToLower(strings.Trim(strings.TrimSpace(h), "[]"))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
 }

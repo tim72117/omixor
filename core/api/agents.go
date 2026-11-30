@@ -72,7 +72,7 @@ func (a *API) agentRoutes(mux *http.ServeMux) {
 	tk := "/api/orgs/{org}/agent-tasks"
 	mux.HandleFunc("GET "+tk, a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		q := r.URL.Query()
-		l, err := a.Svc.ListAgentTasks(p, r.PathValue("org"), service.TaskFilter{AgentID: q.Get("agent"), Status: q.Get("status"), ReportTo: q.Get("reportTo")})
+		l, err := a.Svc.ListAgentTasks(p, r.PathValue("org"), service.TaskFilter{AgentID: q.Get("agent"), Status: q.Get("status"), ReportTo: q.Get("reportTo"), Origin: q.Get("origin") == "1"})
 		reply(w, l, err)
 	}))
 	mux.HandleFunc("POST "+tk, a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
@@ -87,6 +87,11 @@ func (a *API) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+tk+"/{id}", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		t, err := a.Svc.GetAgentTask(p, r.PathValue("org"), r.PathValue("id"))
 		reply(w, t, err)
+	}))
+	// 開始前的預覽:任務、相關內容、角色定義與綁定它的雜湊
+	mux.HandleFunc("GET "+tk+"/{id}/preview", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
+		v, err := a.Svc.PreviewTask(p, r.PathValue("org"), r.PathValue("id"))
+		reply(w, v, err)
 	}))
 	// 不刪角色的單獨轉移:{"from": "<角色>", "to": "<角色>", "scope": "all|open"}(組織管理員;scope 空 = open,只轉待領取與需要協助)
 	mux.HandleFunc("POST "+tk+"/transfer", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {

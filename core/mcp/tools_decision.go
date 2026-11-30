@@ -10,8 +10,8 @@ import (
 )
 
 // 待決定 / 需要協助工具:issue_decision_add(提出)、issue_decisions(查)、issue_decision_answer(處理,只有人)、
-// issue_decision_to_issue(由它開出問題 Issue)。規則與可見性在 service/decision.go(透過 Backend)。
-// 角色端點(子代理)只開放 issue_decision_add 與 issue_decisions:可以提出、不能處理。
+// issue_decision_withdraw(撤回開放中的)、issue_decision_reopen(重新開啟處理過的)、issue_decision_to_issue(由它開出問題 Issue)。規則與可見性在 service/decision.go(透過 Backend)。
+// 角色端點(子代理)只開放 issue_decision_add 與 issue_decisions:可以提出、不能處理、撤回或重新開啟。
 // 署名一律是呼叫者本人(人類端點是登入的人、角色端點是憑證的角色),工具沒有 agent、author 參數(人類端點不能指定身分,見 identity_agent.go)。
 // 有來源 Issue 的決定依該 Issue 的專案可見性篩選(看不到的單筆回「找不到」、列表沒有)。
 
@@ -42,13 +42,19 @@ func DecisionToolDefs() []any {
 				"limit":  pInt("Maximum number of results, default 50, at most 200"),
 			})),
 		coreDef("issue_decision_answer",
-			"Handles a pending decision or help request (humans only; agent credentials are rejected). decision: answer is an option id, or other with a note; help: answer is done (optionally with a note and an evidence string) or declined (a note with the reason is required). A handled item cannot be changed; to change it, an organization admin or the original handler must reopen it (reopen: HTTP API). The conclusion is written automatically as a comment on the source issue (signed by you).", false,
+			"Handles a pending decision or help request (humans only; agent credentials are rejected). decision: answer is an option id, or other with a note; help: answer is done (optionally with a note and an evidence string) or declined (a note with the reason is required). A handled item cannot be changed; to change it, an organization admin or the original handler must reopen it (issue_decision_reopen). The conclusion is written automatically as a comment on the source issue (signed by you).", false,
 			obj(map[string]any{
 				"id":       pStr("DEC-n"),
 				"answer":   pStr("decision: an option id or other; help: done or declined"),
 				"note":     pStr("Explanation (required when choosing other or declined)"),
 				"evidence": pStr("Evidence that the help was completed (link, output, version number; optional)"),
 			}, "id", "answer")),
+		coreDef("issue_decision_withdraw",
+			"Withdraws an open decision or help request (status=open) that is no longer needed; it becomes withdrawn. Allowed for its creator or an organization admin; anyone else gets 403, and an item that is not open gets 409. Returns the updated item.", false,
+			decisionIDSchema()),
+		coreDef("issue_decision_reopen",
+			"Reopens a handled decision or help request (status=decided): the answer, note and evidence are cleared, it is open again, and a comment is written on the source issue. Allowed for an organization admin or the original handler; anyone else gets 403, and an item that is not decided gets 409 (humans only; agent credentials are rejected). Returns the updated item.", false,
+			decisionIDSchema()),
 		coreDef("issue_decision_to_issue",
 			"Opens a problem issue from a pending decision / help request (title = the question, body contains the background and options, source records DEC-n), and points the item's source issue to the new issue. Not allowed when it already has a source issue (humans only; agent credentials are rejected).", false,
 			obj(map[string]any{
@@ -60,6 +66,9 @@ func DecisionToolDefs() []any {
 			}, "id")),
 	}
 }
+
+// decisionIDSchema 只需要 id 的工具(撤回、重新開啟)的參數
+func decisionIDSchema() map[string]any { return obj(map[string]any{"id": pStr("DEC-n")}, "id") }
 
 func decisionErr(id string, err error) error {
 	if backend.NotFound(err) && id != "" {
@@ -80,8 +89,21 @@ func decisionJSON(e Env, d model.Decision) any {
 	return m
 }
 
-// DecisionJSON 給 console 自己登記的工具(issue_decision_withdraw、issue_decision_reopen)用:輸出格式和 issue_decision_answer 一樣
-func DecisionJSON(e Env, d model.Decision) any { return decisionJSON(e, d) }
+// decisionTransition 只憑 id 改狀態的工具(撤回、重新開啟);權限與狀態檢查在 service,輸出格式同 issue_decision_answer
+func decisionTransition(do func(backend.Backend, string, string) (*model.Decision, error)) func(*Call) (any, error) {
+	return func(c *Call) (any, error) {
+		e := env(c)
+		id, err := c.Args.Require("id")
+		if err != nil {
+			return nil, err
+		}
+		d, err := do(e.Backend(), e.Org(), id)
+		if err != nil {
+			return nil, decisionErr(id, err)
+		}
+		return decisionJSON(e, *d), nil
+	}
+}
 
 // parseOptions 選項:物件 {label, description, recommended, id},或只給字串(當 label)
 func parseOptions(raw any) ([]model.DecisionOption, error) {
@@ -204,6 +226,9 @@ func RegisterDecisionTools(s *Server) {
 		}
 		return decisionJSON(e, *d), nil
 	})
+
+	s.Register("issue_decision_withdraw", decisionTransition(backend.Backend.WithdrawDecision))
+	s.Register("issue_decision_reopen", decisionTransition(backend.Backend.ReopenDecision))
 
 	s.Register("issue_decision_to_issue", func(c *Call) (any, error) {
 		e := env(c)

@@ -3,6 +3,7 @@ package oauth
 import (
 	"net/http"
 	"net/url"
+	"omixor-core/cookie"
 	"regexp"
 	"strings"
 
@@ -30,8 +31,8 @@ func (h *Handler) ensureBrowserSecret(w http.ResponseWriter, r *http.Request) st
 	if v == "" {
 		v = service.RandID("", 24)
 	}
-	http.SetCookie(w, &http.Cookie{Name: consentCookie, Value: v, Path: "/oauth", MaxAge: int(service.OAuthCSRFTTL.Seconds()),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(h.Public, "https://")})
+	http.SetCookie(w, cookie.New(consentCookie, v, "/oauth", int(service.OAuthCSRFTTL.Seconds()),
+		cookie.Opts{SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(h.Public, "https://")}))
 	return v
 }
 

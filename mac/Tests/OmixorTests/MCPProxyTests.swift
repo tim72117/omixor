@@ -1,12 +1,14 @@
 import XCTest
 @testable import Omixor
 
-/// 假的 omixor server 管理用 MCP(/mcp/org/<組織>):tools/list 回兩個核心工具,tools/call 回呼叫的名稱與參數
+/// 假的 omixor server 管理用 MCP(/mcp/org/<組織>):tools/list 回幾個核心工具(可用 extra 加上其他名稱),tools/call 回呼叫的名稱與參數
 final class FakeServerMCP: URLProtocol {
     nonisolated(unsafe) static var calls: [(path: String, method: String, params: [String: Any], auth: String?)] = []
     nonisolated(unsafe) static var down = false
     /// false = 舊版 server:沒有 MCP Apps(tools/list 沒有 _meta.ui、resources/list 回 -32601)
     nonisolated(unsafe) static var apps = true
+    /// tools/list 額外回這些名稱的工具(server 編進的選用模組)
+    nonisolated(unsafe) static var extra: [String] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -42,7 +44,8 @@ final class FakeServerMCP: URLProtocol {
                 ["name": "issues", "description": "server 的 issues", "inputSchema": ["type": "object"]],
                 ["name": "orgs", "description": "server 的 orgs", "inputSchema": ["type": "object"]],
             ] + (Self.apps ? [["name": "flowchart_render", "description": "server 的流程圖", "inputSchema": ["type": "object"],
-                               "_meta": ["ui": ["resourceUri": "ui://omixor/flowchart"], "ui/resourceUri": "ui://omixor/flowchart"]]] : [])]
+                               "_meta": ["ui": ["resourceUri": "ui://omixor/flowchart"], "ui/resourceUri": "ui://omixor/flowchart"]]] : [])
+                + Self.extra.map { ["name": $0, "description": "server 的 \($0)", "inputSchema": ["type": "object"]] }]
         case "resources/list" where Self.apps:
             result = ["resources": [["uri": "ui://omixor/flowchart", "name": "flowchart", "mimeType": "text/html;profile=mcp-app"]]]
         case "resources/read" where Self.apps && params["uri"] as? String == "ui://omixor/flowchart":
@@ -77,7 +80,7 @@ final class FakeServerMCP: URLProtocol {
     }
 }
 
-/// App 內建 MCP 連 server 時:核心工具(server 有的)用 server 的定義、呼叫轉給 server;App 自己的工具與 keepLocal 照舊
+/// App 內建 MCP 連 server 時:核心工具(server 有的)用 server 的定義、呼叫轉給 server;App 自己的工具(含 orgs)照舊
 @MainActor
 final class MCPProxyTests: XCTestCase {
     var dataDir: URL!
@@ -92,6 +95,7 @@ final class MCPProxyTests: XCTestCase {
         FakeServerMCP.calls = []
         FakeServerMCP.down = false
         FakeServerMCP.apps = true
+        FakeServerMCP.extra = []
     }
 
     override func tearDown() async throws {
@@ -158,7 +162,7 @@ final class MCPProxyTests: XCTestCase {
         app.features = .allOnForTests   // 範例資料工具(overview 等)要功能開著才列
         let mcp = MCPHandler(app: app)
 
-        // 清單:issues 換成 server 的定義;orgs 留在 App(keepLocal);App 自己的工具都還在
+        // 清單:issues 換成 server 的定義;orgs 留在 App;App 自己的工具都還在
         let listed = try await rpc(mcp, "tools/list")
         let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
         let names = tools.compactMap { $0["name"] as? String }
@@ -183,6 +187,52 @@ final class MCPProxyTests: XCTestCase {
         XCTAssertEqual(FakeServerMCP.calls.filter { $0.method == "tools/call" }.count, before)
         // 工具清單有快取:不會每個請求都去讀
         XCTAssertEqual(FakeServerMCP.calls.filter { $0.method == "tools/list" }.count, 1)
+    }
+
+    /// server(編進選用模組)回和 App 同名的工具時,App 自己的實作優先:清單不重複、不換成 server 的定義,呼叫不轉送;
+    /// server 其他非核心工具(App 沒有實作)也不列、不轉
+    func testServerToolsNeverShadowAppTools() async throws {
+        let own = MCPHandler.tools.map(\.name), serverOnly = ["office_state", "gitlab", "jira_import"]
+        FakeServerMCP.extra = own + serverOnly
+        let app = AppState()
+        app.features = .allOnForTests
+        let mcp = MCPHandler(app: app)
+
+        let listed = try await rpc(mcp, "tools/list")
+        let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+        let names = tools.compactMap { $0["name"] as? String }
+        XCTAssertEqual(names.count, Set(names).count, "清單有重複:\(names.sorted())")
+        for t in MCPHandler.tools {
+            XCTAssertEqual(tools.first { $0["name"] as? String == t.name }?["description"] as? String, t.description, t.name)
+        }
+        XCTAssertTrue(Set(names).isDisjoint(with: serverOnly), "\(names)")
+
+        // 模組撞名的工具(含舊名稱 ops_):沒帶參數,App 的實作回結果或錯誤都可以,但不能送到 server
+        let colliding = ["fb_pages", "fb_posts", "fb_insights", "fb_drafts", "fb_draft_save", "github", "github_runs", "github_run",
+                         "github_pull", "gcp", "gcp_logs", "gcp_metrics", "site_visitors", "voice_jobs", "voice_submit",
+                         "activity_post"]   // core 工具,但 App 有自己的實作(寫本機動態)
+        XCTAssertTrue(Set(colliding).isSubset(of: own))
+        for name in colliding + colliding.map({ "ops_" + $0 }) {
+            let r = try await rpc(mcp, "tools/call", ["name": name, "arguments": [:]])
+            XCTAssertNotEqual((r["structuredContent"] as? [String: Any])?["from"] as? String, "server", name)
+        }
+        for name in serverOnly {
+            let raw = try await rpcRaw(mcp, "tools/call", ["name": name, "arguments": [:]])
+            XCTAssertEqual((raw["error"] as? [String: Any])?["code"] as? Int, -32602, name)
+        }
+        XCTAssertTrue(FakeServerMCP.calls.filter { $0.method == "tools/call" }.isEmpty, "不是核心工具就不轉送")
+    }
+
+    /// 讀 server 動態牆的 activity 是 core 工具(App 沒有實作):用 server 的定義、呼叫轉給 server
+    func testActivityReadIsForwarded() async throws {
+        FakeServerMCP.extra = ["activity", "activity_post"]
+        let mcp = MCPHandler(app: AppState())
+        let listed = try await rpc(mcp, "tools/list")
+        let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+        XCTAssertEqual(tools.filter { $0["name"] as? String == "activity" }.map { $0["description"] as? String }, ["server 的 activity"])
+        let out = text(try await rpc(mcp, "tools/call", ["name": "activity", "arguments": ["limit": 5]]))
+        XCTAssertEqual(out["from"] as? String, "server")
+        XCTAssertEqual(out["name"] as? String, "activity")
     }
 
     func testServerDownFallsBackToAppTools() async throws {
@@ -300,20 +350,39 @@ final class MCPProxyTests: XCTestCase {
         XCTAssertNotNil(rd["error"])
     }
 
-    /// core/model/tools.go(登記表 CoreTools,同 repo)中 Admin: true 的工具,扣掉 keepLocal(orgs)= MCPHandler.coreTools。
-    /// 預期清單直接從登記表讀(沒有匯出的核心工具規格檔:console/spec/tools.json 刻意濾掉核心工具),不再手寫;
-    /// 解析方式同 console/spec/dump_spec.py(逐行抓 Name: "…")
-    func testCoreToolsCoverRegistry() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../core/model/tools.go").standardized
-        guard let src = try? String(contentsOf: file, encoding: .utf8) else { throw XCTSkip("沒有 core/model/tools.go(單獨拿到 app 時略過)") }
+    /// core/model/tools.go(登記表 CoreTools,同 repo)裡的工具名稱;keep 依整行內容篩選。
+    /// 逐行抓 Name: "…";單獨拿到 app(沒有 core/)時略過,有 core/ 卻讀不到就失敗(檔案搬走了要跟著改,不能默默略過)
+    private func registryNames(where keep: (String) -> Bool = { _ in true }) throws -> Set<String> {
+        let core = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../core").standardized
+        guard FileManager.default.fileExists(atPath: core.path) else { throw XCTSkip("沒有 core/(單獨拿到 app 時略過)") }
+        let src = try String(contentsOf: core.appendingPathComponent("model/tools.go"), encoding: .utf8)
         let re = try NSRegularExpression(pattern: #"Name:\s*"(\w+)""#)
-        var registry = Set<String>()
-        for line in src.split(separator: "\n") where line.contains("Admin: true") {
+        var names = Set<String>()
+        for line in src.split(separator: "\n") {
             let l = String(line)
-            if let m = re.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)), let r = Range(m.range(at: 1), in: l) { registry.insert(String(l[r])) }
+            guard keep(l), let m = re.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)), let r = Range(m.range(at: 1), in: l) else { continue }
+            names.insert(String(l[r]))
         }
-        XCTAssertGreaterThan(registry.count, 20, "解析不到登記表的 Admin 工具,檔案格式變了?")
-        let admin = registry.subtracting(MCPHandler.keepLocal)
+        XCTAssertGreaterThan(names.count, 20, "解析不到登記表的工具,檔案格式變了?")
+        return names
+    }
+
+    /// 登記表中 Admin: true、但 App 用自己實作的工具(不轉送):
+    /// orgs = App 的組織清單含本機與各伺服器;activity_post = App 寫本機動態(Overview),先於 server 的同名工具
+    private static let appHandledAdmin: Set<String> = ["orgs", "activity_post"]
+
+    /// 登記表中 Admin: true 的工具,扣掉 appHandledAdmin = MCPHandler.coreTools。預期清單直接從登記表讀,不再手寫
+    func testCoreToolsCoverRegistry() throws {
+        let admin = try registryNames { $0.contains("Admin: true") }.subtracting(Self.appHandledAdmin)
         XCTAssertEqual(MCPHandler.coreTools, admin, "差:\(MCPHandler.coreTools.symmetricDifference(admin).sorted())")
+    }
+
+    /// App 自己實作的工具(MCPHandler.tools)不能和登記表的核心工具撞名,否則會蓋掉或混淆 core 的定義;
+    /// 例外是刻意留在 App 的 appHandledAdmin,與 agent_task_delegate(App 代角色委派;登記表裡只開給角色端點)
+    func testAppOwnToolsDoNotShadowRegistry() throws {
+        let own = MCPHandler.tools.map(\.name)
+        XCTAssertEqual(Set(own).count, own.count, "App 的工具名稱重複")
+        let shared = Set(own).intersection(try registryNames())
+        XCTAssertEqual(shared.sorted(), Self.appHandledAdmin.union(["agent_task_delegate"]).sorted())
     }
 }

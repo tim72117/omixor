@@ -346,3 +346,13 @@ func TestUnifiedInstructionsOrgWording(t *testing.T) {
 		t.Fatal("unifiedInstructions 的組織措辭不對(endpoints_unified.go 的 strings.Replace 沒套到 adminInstructions?)")
 	}
 }
+
+// omr_ / omc_(OAuth refresh token / 授權碼)與 omx_ / omo_ 一樣要遮,錯誤與回報文字都不能外洩
+func TestMaskSecretsOAuthTokenPrefixes(t *testing.T) {
+	for _, p := range []string{"omx_", "omo_", "omr_", "omc_"} {
+		in := "refresh failed for " + p + "AbCdEfGh1234-_xyz now"
+		if got, want := mcp.MaskSecrets(in), "refresh failed for [masked] now"; got != want {
+			t.Errorf("%s: %q, want %q", p, got, want)
+		}
+	}
+}

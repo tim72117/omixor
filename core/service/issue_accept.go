@@ -71,7 +71,7 @@ func (s *Service) acceptOrRelease(p *model.Principal, org, ref string, release b
 	if err != nil {
 		var vc *store.VersionConflictError
 		if errors.As(err, &vc) { // 重試用完仍衝突:和修改一樣回 409 並帶出目前的內容(current、currentVersion)
-			return nil, s.issueWriteErr(org, id, err)
+			return nil, restrictConflict(p, s.issueWriteErr(org, id, err))
 		}
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (s *Service) acceptOrRelease(p *model.Principal, org, ref string, release b
 	if err != nil {
 		return nil, err
 	}
-	pi, err := s.presentIssue(fresh)
+	pi, err := s.presentIssue(s.restrictIssue(p, org, fresh))
 	if err != nil {
 		return nil, err
 	}

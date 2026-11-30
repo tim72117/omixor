@@ -65,6 +65,10 @@ func (a *API) cabinetRoutes(mux *http.ServeMux) {
 		d, err := a.Svc.GetDoc(p, r.PathValue("org"), r.PathValue("id"))
 		reply(w, d, err)
 	}))
+	mux.HandleFunc("GET "+dc+"/{id}/template", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
+		t, err := a.Svc.GetDocTemplate(p, r.PathValue("org"), r.PathValue("id"))
+		reply(w, map[string]any{"template": t}, err)
+	}))
 	mux.HandleFunc("POST "+dc+"/{id}", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		var in service.DocPatch
 		if err := read(r, &in); err != nil {

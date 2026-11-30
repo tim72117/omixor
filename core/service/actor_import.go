@@ -9,7 +9,6 @@
 package service
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -32,6 +31,16 @@ type importWho struct {
 
 func (s *Service) newImportWho(p *model.Principal, org string) *importWho {
 	return &importWho{s: s, p: p, org: org, lenient: p != nil && p.Agent == nil && p.ServerAdmin(), cache: map[string]string{}}
+}
+
+// ImportActors 給同一個程式裡、核心之外的匯入(舊 console 資料,見 core/consoleimport)用的署名解析:
+// 規則同本檔頭,要組織管理員;會建立缺的 actor,所以只在真的要寫入時用
+func (s *Service) ImportActors(p *model.Principal, org string) (func(raw string) (string, error), error) {
+	if err := s.needOrgAdmin(p, org); err != nil {
+		return nil, err
+	}
+	w := s.newImportWho(p, org)
+	return func(raw string) (string, error) { return w.id(raw, "") }, nil
 }
 
 // id 匯入的署名字串 → actor id。空字串用 emptyAs(再空回 "",代表 NULL)
@@ -160,8 +169,8 @@ func (w *importWho) actorIDAllowed(id string) (bool, error) {
 // importGhost 匯入的署名對不上(或不准用)的字串:sys_legacy_i<雜湊> 系統 actor,名稱 = 原值(不是真人;讀回仍顯示原值)。
 // 同一個字串永遠同一個 actor;不建立使用者、不寫別名
 func (s *Service) importGhost(raw string) (string, error) {
-	sum := sha256.Sum256([]byte(raw))
-	h := hex.EncodeToString(sum[:])[:16]
+	sum := HashToken(raw)
+	h := hex.EncodeToString(sum)[:16]
 	id := model.ActorIDPrefixSystem + "legacy_i" + h
 	name := raw
 	if r := []rune(name); len(r) > importGhostMaxName {

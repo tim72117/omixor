@@ -363,7 +363,7 @@ func (s *Service) applyScenario(p *model.Principal, org, butlerID, chID string, 
 		return err
 	}
 	note := func(author, text string) model.AgentTaskNote {
-		return model.AgentTaskNote{ID: uuid(), Author: author, Text: text, At: s.mt()}
+		return model.AgentTaskNote{ID: model.NewUUID(), Author: author, Text: text, At: s.mt()}
 	}
 	finish := func(t *model.AgentTask, status, result string, notes []model.AgentTaskNote) error {
 		_, err := s.saveTaskChange(org, *t, func(x *model.AgentTask) {

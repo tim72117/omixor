@@ -32,6 +32,8 @@ type TaskFilter struct {
 	AgentID  string `json:"agentId,omitempty"`
 	Status   string `json:"status,omitempty"`
 	ReportTo string `json:"reportTo,omitempty"`
+	// Origin 待領取與進行中的任務附上依呼叫者算的來源(model.TaskOrigin;給 omixor-runner)
+	Origin bool `json:"origin,omitempty"`
 }
 
 // TaskReport 回報任務;nil 表示沒給
@@ -40,12 +42,18 @@ type TaskReport struct {
 	Result *string  `json:"result,omitempty"`
 	Note   *string  `json:"note,omitempty"`
 	Links  []string `json:"links,omitempty"`
+	// FromRole 人回報的文字其實是角色寫的(runner 代角色回報失敗時的退路):來源記成角色
+	FromRole bool `json:"fromRole,omitempty"`
 }
 
 // ClaimInput 領取任務:TaskID 空 = 領該角色最優先、最早的待領取任務
 type ClaimInput struct {
 	AgentID string `json:"agentId"`
 	TaskID  string `json:"taskId,omitempty"`
+	// Origin 回傳的任務附上來源(同 TaskFilter.Origin;只用在指定任務的領取)
+	Origin bool `json:"origin,omitempty"`
+	// OwnerOnly 能碰檔案的執行:發出的角色憑證讀不到別人寫的內文(領取時涵蓋到的除外;restricted.go)
+	OwnerOnly bool `json:"ownerOnly,omitempty"`
 }
 
 // ClaimResult 領取結果;沒有可領的任務時 Task 與 Credential 都是 nil
@@ -105,13 +113,16 @@ func (s *Service) AssignTask(p *model.Principal, org string, in TaskInput) (*mod
 	if err != nil {
 		return nil, err
 	}
-	instructions := in.Instructions
+	instructions, labelWriter := in.Instructions, ""
 	if role != "admin" {
 		label, err := s.memberAssign(p, org, g)
 		if err != nil {
 			return nil, err
 		}
 		instructions = model.LabeledInstructions(label, instructions)
+		if l := strings.TrimSpace(label); l != "" && l != model.DefaultChainLabel { // 組織鏈邊上的文字是別人寫的,會進任務說明
+			labelWriter = model.SystemActorChain
+		}
 	}
 	by, err := s.ResolveAuthor(p, org, in.Author, AuthorIgnore) // 伺服器管理員可代角色與系統署名;其他人一律是自己
 	if err != nil {
@@ -127,6 +138,11 @@ func (s *Service) AssignTask(p *model.Principal, org string, in TaskInput) (*mod
 	if err != nil {
 		return nil, err
 	}
+	writers := []string{s.originWriter(p, org)}
+	if labelWriter != "" {
+		writers = append(writers, labelWriter)
+	}
+	s.recordTaskOrigin(org, *t, writers...)
 	s.Audit(p, "agent.task.assign", org, map[string]any{"task": t.ID, "agent": g.ID})
 	return s.presentTask(t)
 }
@@ -226,7 +242,12 @@ func (s *Service) ListAgentTasks(p *model.Principal, org string, f TaskFilter) (
 	if out, err = acc.FilterTasks(out); err != nil { // 連到看不到的專案的 Issue 的任務不列(任務標題與說明帶有 Issue 的標題與內文)
 		return nil, err
 	}
-	return s.presentTasks(out)
+	if f.Origin {
+		if err := s.attachOrigins(p, org, out); err != nil {
+			return nil, err
+		}
+	}
+	return s.presentTasks(s.restrictTasks(p, org, out))
 }
 
 // reportToActor reportTo 篩選的輸入 → actor id:me = 呼叫者(角色身分 = 它自己的角色);其餘用嚴格解析器(人或角色;找不到 400)
@@ -266,7 +287,7 @@ func (s *Service) GetAgentTask(p *model.Principal, org, id string) (*model.Agent
 	} else if hidden {
 		return nil, fail(404, "找不到任務 %s", id)
 	}
-	return s.presentTask(t)
+	return s.presentTask(s.restrictTask(p, org, t))
 }
 
 // saveTaskChange 套用修改並存檔:狀態變了補領取/完成時間;離開 inProgress 就作廢憑證(呼叫端要拿著 agents.mu)
@@ -339,6 +360,7 @@ func (s *Service) RequeueTask(p *model.Principal, org, id string) (*model.AgentT
 	}
 	u, err := s.saveTaskChange(org, *t, func(x *model.AgentTask) { x.Status = "queued" })
 	if err == nil {
+		s.extendTaskOrigin(org, *t, *u) // 沒帶內容
 		s.Audit(p, "agent.task.requeue", org, map[string]any{"task": t.ID})
 	}
 	return s.presentTaskErr(u, err)
@@ -375,9 +397,10 @@ func (s *Service) ReplyTask(p *model.Principal, org, id, text string) (*model.Ag
 	}
 	u, err := s.saveTaskChange(org, *t, func(x *model.AgentTask) {
 		x.Status = "queued"
-		x.Notes = append(x.Notes, model.AgentTaskNote{ID: uuid(), Author: by, Text: text, At: s.mt()})
+		x.Notes = append(x.Notes, model.AgentTaskNote{ID: model.NewUUID(), Author: by, Text: text, At: s.mt()})
 	})
 	if err == nil {
+		s.extendTaskOrigin(org, *t, *u, s.originWriter(p, org))
 		s.Audit(p, "agent.task.reply", org, map[string]any{"task": t.ID})
 	}
 	return s.presentTaskErr(u, err)
@@ -476,5 +499,6 @@ func (s *Service) syncAssignee(p *model.Principal, org string, issue model.Issue
 		s.Audit(p, "issue.assign.error", org, map[string]any{"issue": issue.ID, "error": auditErrText(err)})
 		return
 	}
+	s.recordTaskOrigin(org, *t, s.originWriter(p, org)) // Issue 的內容是誰寫的,讀的時候由連結另外判斷
 	s.Audit(p, "issue.assign", org, map[string]any{"issue": issue.ID, "agent": g.ID, "task": t.ID})
 }

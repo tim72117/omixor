@@ -12,25 +12,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
+
+	"omixor-core/openurl"
 )
 
 var httpClient = &http.Client{Timeout: 20 * time.Second}
 
 // OpenBrowser 測試時可以換掉
-var OpenBrowser = func(u string) {
-	switch runtime.GOOS {
-	case "darwin":
-		_ = exec.Command("open", u).Start()
-	case "windows":
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
-	default:
-		_ = exec.Command("xdg-open", u).Start()
-	}
-}
+var OpenBrowser = func(u string) { _ = openurl.Command(u).Start() }
 
 func post(u string, body any, token string) (map[string]any, error) {
 	b, _ := json.Marshal(body)

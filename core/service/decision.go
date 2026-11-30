@@ -313,6 +313,7 @@ func (s *Service) AddDecision(p *model.Principal, org string, in DecisionInput) 
 	if err != nil {
 		return nil, err
 	}
+	s.startOrigin(org, originDecision, saved.ID, decisionSeal(saved), s.originWriter(p, org))
 	s.Audit(p, "decision.add", org, map[string]any{"id": saved.ID, "kind": kind})
 	a, err := s.newDecisionAccess(p, org, []model.Decision{saved})
 	if err != nil {
@@ -363,7 +364,7 @@ func (s *Service) ListDecisions(p *model.Principal, org string, q DecisionListQu
 	if err != nil {
 		return nil, err
 	}
-	return s.presentDecisions(a.filter(hits), a.issues)
+	return s.presentDecisions(restrictDecisions(p, a.filter(hits)), a.issues)
 }
 
 // GetDecision 看一筆(id 不分大小寫;看不到的和不存在一樣 404)
@@ -375,7 +376,7 @@ func (s *Service) GetDecision(p *model.Principal, org, id string) (*model.Decisi
 	if err != nil {
 		return nil, err
 	}
-	return s.presentDecision(d, a)
+	return s.presentDecision(&restrictDecisions(p, []model.Decision{*d})[0], a)
 }
 
 // DecisionSummaries 每張 Issue 的決定摘要(來源 Issue key → open / decided 的筆數;沒有決定的 Issue、呼叫者看不到的決定都不在裡面)
@@ -417,7 +418,7 @@ func (s *Service) issueNote(org, issueID, who, text string) {
 	mu := s.issueLock(org, issueID)
 	mu.Lock()
 	defer mu.Unlock()
-	_, _ = s.Store.AddIssueComment(org, issueID, model.Comment{ID: uuid(), Author: who, Text: text, At: s.mt()})
+	_, _ = s.Store.AddIssueComment(org, issueID, model.Comment{ID: model.NewUUID(), Author: who, Text: text, At: s.mt()})
 }
 
 func optionLabel(d model.Decision, id string) string {
@@ -500,6 +501,7 @@ func (s *Service) AnswerDecision(p *model.Principal, org, id string, in Decision
 			return nil, fail(400, "answer 必須是選項 id(%s)或 other", optionIDs(*d))
 		}
 	}
+	before := d.Clone()
 	now := s.mt()
 	d.Status, d.Answer, d.AnswerNote, d.Evidence, d.DecidedBy, d.DecidedAt, d.UpdatedAt = model.DecisionDecided, ans, note, ev, by.ID, &now, now
 	err = s.Store.UpdateDecision(org, *d, model.DecisionOpen)
@@ -510,6 +512,7 @@ func (s *Service) AnswerDecision(p *model.Principal, org, id string, in Decision
 	if err != nil {
 		return nil, err
 	}
+	s.extendOrigin(org, originDecision, d.ID, decisionSeal(before), decisionSeal(*d), s.originWriter(p, org))
 	s.Audit(p, "decision.answer", org, map[string]any{"id": d.ID, "kind": d.Kind, "answer": ans})
 	s.issueNote(org, d.SourceIssue, by.ID, answerNote(*d))
 	return s.presentDecision(d, a)
@@ -575,6 +578,7 @@ func (s *Service) ReopenDecision(p *model.Principal, org, id string) (*model.Dec
 	if err != nil {
 		return nil, err
 	}
+	s.extendOrigin(org, originDecision, d.ID, decisionSeal(prev), decisionSeal(*d)) // 只清掉結論
 	s.Audit(p, "decision.reopen", org, map[string]any{"id": d.ID, "previousAnswer": prev.Answer, "previousBy": s.presentWho(prev.DecidedBy)})
 	s.issueNote(org, d.SourceIssue, by.ID, fmt.Sprintf("重新開啟 %s「%s」(原結論:%s)", d.ID, d.Title, answerNote(prev)))
 	return s.presentDecision(d, a)
@@ -620,6 +624,7 @@ func (s *Service) WithdrawDecision(p *model.Principal, org, id string) (*model.D
 	if err != nil {
 		return nil, err
 	}
+	s.extendOrigin(org, originDecision, d.ID, decisionSeal(*d), decisionSeal(*d))
 	s.Audit(p, "decision.withdraw", org, map[string]any{"id": d.ID})
 	return s.presentDecision(d, a)
 }
@@ -663,7 +668,7 @@ func (s *Service) DecisionToIssue(p *model.Principal, org, id string, in Decisio
 		}
 	}
 	fmt.Fprintf(&body, "\n\n(由 %s 開出;回答請用 %s)", d.ID, d.ID)
-	issue, err := s.CreateIssue(p, org, IssueInput{Title: d.Title, Body: strings.TrimSpace(body.String()), Priority: in.Priority,
+	issue, err := s.CreateIssue(p, org, IssueInput{derived: true, Title: d.Title, Body: strings.TrimSpace(body.String()), Priority: in.Priority,
 		Labels: labels, Source: d.ID, Repo: in.Repo, Project: in.Project})
 	if err != nil {
 		return nil, nil, err

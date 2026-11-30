@@ -1,7 +1,7 @@
 import XCTest
 @testable import Omixor
 
-/// 假的 omixor-web:在記憶體裡實作 /api/issues/<組織>(行為照 Go 版 internal/web/issues_api.go)
+/// 假的 omixor server:在記憶體裡實作 Issue 的 REST(/api/orgs/<組織>/issues,也收舊的 /api/issues/<組織>)
 final class FakeIssueServer: URLProtocol {
     nonisolated(unsafe) static var orgs: [String: [[String: Any]]] = [:]
     nonisolated(unsafe) static var requests: [(method: String, path: String, body: [String: Any], auth: String?)] = []

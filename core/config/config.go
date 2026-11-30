@@ -9,7 +9,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"omixor-core/env"
@@ -51,13 +51,13 @@ type Program string
 const (
 	Server Program = "server" // omixor-server
 	Local  Program = "local"  // omixor-local
-	Web    Program = "web"    // omixor-web(console)
 	CLI    Program = "cli"    // omixor
 	MCP    Program = "mcp"    // omixor-mcp
+	Runner Program = "runner" // omixor-runner
 )
 
 // Programs 所有程式(文件與 -h 的順序)
-var Programs = []Program{Server, Local, Web, CLI, MCP}
+var Programs = []Program{Server, Local, CLI, MCP, Runner}
 
 // Binary 程式的執行檔名稱
 func (p Program) Binary() string {
@@ -93,18 +93,97 @@ var All []*Var
 
 var byName = map[string]*Var{}
 
+// loaded 第一次載入設定(LoadFrom,Load 與 Current 都會經過)之後為 true;之後不能再 Register
+var loaded atomic.Bool
+
 func add(v *Var) *Var {
-	for _, n := range append([]string{v.Name}, v.Legacy...) {
-		if _, dup := byName[n]; dup {
+	names := append([]string{v.Name}, v.Legacy...)
+	for i, n := range names {
+		if _, dup := byName[n]; dup || contains(names[:i], n) {
 			panic("config: 名稱重複 " + n)
 		}
-		byName[n] = v
 	}
 	if v.Doc == "" || v.Group == "" || len(v.Programs) == 0 {
 		panic("config: " + v.Name + " 缺說明、群組或程式")
 	}
+	for _, n := range names {
+		byName[n] = v
+	}
 	All = append(All, v)
 	return v
+}
+
+// Register 讓外掛(core/modules/* 等)登記自己的環境變數,不必改 vars.go。只能在 package init 呼叫(第一次 Load 之前):
+// 設定載入後才登記會 panic;名稱(含舊名稱)與既有設定重複、定義不合法(沒有 OMIXOR_ 前綴、Group 不在 Groups、
+// 預設值自己不合法、機密有預設值、Range/Choices 與型別不符、必填的程式不在 Programs)都 panic。
+// 登記後和內建設定一樣:-h、驗證(Validate)、機密遮蔽、docs/configuration.md 與依程式篩選都看得到。
+// 回傳同一個 *Var,外掛用 cfg.Str(v) 等方法取值。登記的變數出現在文件裡要有 blank import,見 core/docsgen
+func Register(v *Var) *Var {
+	if loaded.Load() {
+		panic("config: Register(" + v.Name + ") 太晚了,設定已經載入;只能在 package init 登記")
+	}
+	checkRegistered(v)
+	return add(v)
+}
+
+// checkRegistered 外掛登記的定義要通過的檢查(內建設定由 TestDefinitions 檢查)
+func checkRegistered(v *Var) {
+	bad := func(msg string) { panic("config: Register(" + v.Name + ") " + msg) }
+	if !strings.HasPrefix(v.Name, "OMIXOR_") {
+		bad("名稱要以 OMIXOR_ 開頭")
+	}
+	for _, l := range v.Legacy {
+		if !strings.HasPrefix(l, "OPS_") {
+			bad("舊名稱 " + l + " 不是 OPS_ 開頭")
+		}
+	}
+	if !contains(Groups, v.Group) {
+		bad("的 Group 不在 config.Groups(文件不會列出)")
+	}
+	if v.Kind < String || v.Kind > KeyList {
+		bad("的 Kind 不合法")
+	}
+	if v.Range != nil && (v.Kind != Int || v.Range[0] > v.Range[1]) {
+		bad("的 Range 只能給 Int,且下限不能大於上限")
+	}
+	if (v.Kind == Enum) != (len(v.Choices) > 0) {
+		bad("的 Choices 只能給 Enum,Enum 也必須有 Choices")
+	}
+	if v.Secret && v.Default != "" {
+		bad("是機密,不該有預設值")
+	}
+	if v.Default != "" {
+		if err := v.check(v.Default); err != nil {
+			bad("的預設值自己就不合法:" + err.Error())
+		}
+	}
+	for _, p := range v.RequiredFor {
+		if !v.usedBy(p) {
+			bad("必填的程式 " + string(p) + " 不在 Programs 裡")
+		}
+	}
+	for _, p := range v.Programs {
+		if !contains(programNames(), string(p)) {
+			bad("的程式 " + string(p) + " 不認得")
+		}
+	}
+}
+
+func programNames() []string {
+	out := make([]string, len(Programs))
+	for i, p := range Programs {
+		out[i] = string(p)
+	}
+	return out
+}
+
+// RegisterRule 登記跨欄位規則(互斥、相依),prog 啟動驗證時執行;和 Register 一樣只能在 package init 呼叫。
+// 回傳的錯誤訊息不得含機密值(驗證時仍會再遮蔽一次)
+func RegisterRule(prog Program, fn func(c *Config) error) {
+	if loaded.Load() {
+		panic("config: RegisterRule 太晚了,設定已經載入;只能在 package init 登記")
+	}
+	rules = append(rules, rule{prog: prog, fn: fn})
 }
 
 // Lookup 依名稱找設定(只認新名稱與舊名稱)
@@ -225,6 +304,7 @@ func ProcessEnv(name string) string {
 // LoadFrom 從 lookup(name → 值)載入全部設定(不管哪個程式用);不驗證,驗證用 Validate(只驗證該程式用到的)。
 // 新名稱沒設時讀舊名稱,讀到記一次 log。(only 參數保留相容,已不影響載入的範圍)
 func LoadFrom(lookup func(string) string, only ...Program) *Config {
+	loaded.Store(true)
 	c := &Config{raw: map[string]string{}}
 	for _, v := range All {
 		val, ok := env.LookupFunc(lookup, v.Name, v.Legacy...)
@@ -263,17 +343,18 @@ func Load(prog Program) (*Config, error) {
 	return c, nil
 }
 
-// removedVars 已移除的設定:還設著時啟動提醒(沒有作用,不擋啟動)
-var removedVars = []string{"OMIXOR_MCP_PORT", "OPS_MCP_PORT", "OMIXOR_MCP_ADDR", "OPS_MCP_ADDR", "OMIXOR_CONSOLE_MCP_TOKEN"}
+// removedVars 已移除的設定(舊 console 用的):還設著時啟動提醒(沒有作用,不擋啟動)
+var removedVars = []string{"OMIXOR_MCP_PORT", "OPS_MCP_PORT", "OMIXOR_MCP_ADDR", "OPS_MCP_ADDR", "OMIXOR_CONSOLE_MCP_TOKEN",
+	"OMIXOR_WEB_PORT", "OPS_WEB_PORT"}
 
 func removedWarnings(prog Program, getenv func(string) string) []string {
-	if prog != Web && prog != MCP {
+	if prog != MCP {
 		return nil
 	}
 	var out []string
 	for _, n := range removedVars {
 		if getenv(n) != "" {
-			out = append(out, n+" 已移除、沒有作用:console 的 MCP 連接埠(3765)與 omxm_ 權杖拿掉了,MCP 改用畫面連接埠的 /mcp 與 OAuth 登入(見 console/README.md 升級須知)")
+			out = append(out, n+" 已移除、沒有作用:舊 console 已拿掉,要連的 MCP 入口用 OMIXOR_MCP_URL 或 --url 指定(結尾是 /mcp,登入用 OAuth)")
 		}
 	}
 	return out
@@ -469,23 +550,6 @@ var rules = []rule{
 		}
 		return gitLabURLMissing(c)
 	}},
-	{Web, func(c *Config) error {
-		// 兩個都設而連接埠不一樣:OMIXOR_WEB_ADDR 優先,OMIXOR_WEB_PORT 會被忽略,多半是設錯
-		if c.IsSet(WebAddr) && c.IsSet(WebPort) {
-			if i := strings.LastIndex(c.Str(WebAddr), ":"); i >= 0 && c.Str(WebAddr)[i+1:] != strconv.Itoa(c.Int(WebPort)) {
-				return fmt.Errorf("OMIXOR_WEB_ADDR 與 OMIXOR_WEB_PORT 的連接埠不一樣;只設其中一個(OMIXOR_WEB_ADDR 優先)")
-			}
-		}
-		return nil
-	}},
-	{Web, webOAuthRule},
-	{Web, func(c *Config) error {
-		// console 只有對外 MCP 連接埠的同意畫面用 GitLab 登入:沒開那個連接埠就不檢查
-		if !c.IsSet(OAuthAddr) {
-			return nil
-		}
-		return gitLabURLMissing(c)
-	}},
 }
 
 // gitLabURLMissing 設了 GitLab 的其他項目卻沒設 OMIXOR_GITLAB_URL:GitLab 登入不會啟用,多半是漏設
@@ -505,35 +569,9 @@ func gitLabURLMissing(c *Config) error {
 	return nil
 }
 
-// webOAuthRule 設了 OMIXOR_OAUTH_ADDR(console 的對外 MCP 連接埠)時的相依,見 WebOAuthIssues;回第一個問題。
-// 需要 PostgreSQL 與否、同意畫面有哪些登入方式(console 的 LDAP 設定在資料庫,可在執行中改)是執行期才知道的事,由 console 啟動時檢查(oauth.Diagnose)
-func webOAuthRule(c *Config) error {
-	if is := c.WebOAuthIssues(); len(is) > 0 {
-		return errors.New("設了 OMIXOR_OAUTH_ADDR," + is[0])
-	}
-	return nil
-}
-
-// WebOAuthIssues 設了 OMIXOR_OAUTH_ADDR(console 的 OAuth 連接埠)時設定層級的問題,依序全列(沒設連接埠 = 沒有問題):
-// 要有對外網址(issuer、resource、evoleap 回呼都由它推導)、網址要合 WebPublicURLProblem。
-// 對外網址沒設時只回那一項(其他都依賴它)
-func (c *Config) WebOAuthIssues() []string {
-	if !c.IsSet(OAuthAddr) {
-		return nil
-	}
-	if !c.IsSet(PublicURL) {
-		return []string{"也要設 OMIXOR_PUBLIC_URL(對外的 https 網址,例如 https://console.example.com)"}
-	}
-	var out []string
-	if p := WebPublicURLProblem(c); p != "" {
-		out = append(out, p)
-	}
-	return out
-}
-
-// WebPublicURLProblem OMIXOR_PUBLIC_URL 當 OAuth 對外網址時哪裡不合(只放網址、https;本機位址除外);
-// 沒問題或沒設回空字串(必填與否由呼叫者決定)。網址本身的格式問題由 OMIXOR_PUBLIC_URL 的型別檢查回報
-func WebPublicURLProblem(c *Config) string {
+// PublicURLProblem OMIXOR_PUBLIC_URL 當 OAuth 對外網址時哪裡不合(只放網址、https;本機位址除外);
+// 沒問題或沒設回空字串(有沒有設由呼叫者決定)。網址本身的格式問題由 OMIXOR_PUBLIC_URL 的型別檢查回報
+func PublicURLProblem(c *Config) string {
 	u, err := url.Parse(c.Str(PublicURL))
 	if err != nil || u.Hostname() == "" {
 		return ""
@@ -545,15 +583,6 @@ func WebPublicURLProblem(c *Config) string {
 		return "OMIXOR_PUBLIC_URL 必須是 https(只有 localhost、127.0.0.1、[::1] 可以用 http,開發用)"
 	}
 	return ""
-}
-
-// IsLoopbackHost host(不含連接埠)是不是本機名稱:localhost、127.0.0.1、::1
-func IsLoopbackHost(host string) bool {
-	switch strings.ToLower(strings.Trim(host, "[]")) {
-	case "localhost", "127.0.0.1", "::1":
-		return true
-	}
-	return false
 }
 
 // ProxyHops 信任的代理層數(service.SetTrustedProxyHops 用):明確設了 OMIXOR_TRUSTED_PROXY_HOPS 就用;

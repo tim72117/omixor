@@ -1,14 +1,13 @@
 package server
 
 import (
-	"bytes"
-	"log"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
 	"omixor-core/mcp"
+	"omixor-core/testutil"
 )
 
 // OAuth 寫入(mcp:write)端到端(HTTP 層):同意畫面的讀寫選項、伺服器端驗證 scope、CSRF 綁定、token、MCP 寫入白名單
@@ -217,10 +216,7 @@ func TestOAuthWriteForgedForm(t *testing.T) {
 
 // 觀測 log:write token 呼叫白名單內的工具是 valid,白名單外是 tool_denied(唯讀 token 照舊 read_only_denied)
 func TestOAuthWriteEventLog(t *testing.T) {
-	var buf bytes.Buffer
-	old := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(old)
+	buf := testutil.CaptureLog(t)
 	o := newOAHTTP(t)
 	access := o.tokenFor(tUnified, rwReq, "write")["access_token"].(string)
 	o.mcpPost("/mcp", access, callBody("issue_create", `{"org":"o","title":"ARGSECRET"}`))

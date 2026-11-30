@@ -429,7 +429,7 @@ final class FacebookTests: XCTestCase {
         return try XCTUnwrap(out as? [String: Any])
     }
 
-    /// Mac 版對應 console/internal/mcp/identity_spec_test.go:fb_draft_save 在 core 的 IdentityAgentTools 裡,
+    /// fb_draft_save 在 core 的 IdentityAgentTools 裡,
     /// 人類端點的規格沒有 agent 參數,帶了就回與 core 同句的 400(不靜默忽略、也不建草稿)
     func testDraftSaveRejectsAgentIdentity() async throws {
         try await connect()

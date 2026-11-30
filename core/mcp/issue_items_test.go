@@ -1,7 +1,6 @@
 package mcp_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"omixor-core/model"
 	"omixor-core/service"
 	"omixor-core/storetest"
+	"omixor-core/testutil"
 )
 
 // Issue 子項工具:管理端點新增、查(預設只回未完成)、改、領取(負責人是角色時回憑證)、回報、卡住、提升;
@@ -62,7 +62,7 @@ func TestIssueItemTools(t *testing.T) {
 		t.Fatal("輕量領取不發憑證", c)
 	}
 	d := ok(t, admin, "", "issue_item_report", map[string]any{"id": k + ".1", "status": "done", "evidence": map[string]any{"commit": "abc"}, "note": "好了"})
-	if d["status"] != "done" || !strings.Contains(string(mustJSON(d["evidence"])), `"commit":"abc"`) || !strings.Contains(string(mustJSON(d["evidence"])), "好了") {
+	if d["status"] != "done" || !strings.Contains(string(testutil.MustJSON(d["evidence"])), `"commit":"abc"`) || !strings.Contains(string(testutil.MustJSON(d["evidence"])), "好了") {
 		t.Fatal(d)
 	}
 	// 完成證據查核:這裡沒有任何回報過的 commit,回應要帶查核結果與英文提醒;讀取只帶查核結果
@@ -149,9 +149,4 @@ func TestIssueItemTools(t *testing.T) {
 	fails(t, admin, "", "issue_items", map[string]any{"issue": sec.Key}, sec.Key+" not found")
 	fails(t, admin, "", "issue_items", map[string]any{"id": sec.Key + ".1"}, sec.Key+".1 not found")
 	fails(t, admin, "", "issue_item_add", map[string]any{"issue": sec.Key, "title": "偷加"}, sec.Key+" not found")
-}
-
-func mustJSON(v any) []byte {
-	b, _ := json.Marshal(v)
-	return b
 }

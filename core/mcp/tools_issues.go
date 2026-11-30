@@ -58,7 +58,7 @@ func addIssueComment(bk backend.Backend, org, id, text, author string) (*model.I
 	if err != nil {
 		return nil, err
 	}
-	comments := append(slices.Clone(cur.Comments), model.Comment{ID: uuid(), Author: author, Text: text, At: model.Time{Time: time.Now().UTC()}})
+	comments := append(slices.Clone(cur.Comments), model.Comment{ID: model.NewUUID(), Author: author, Text: text, At: model.Time{Time: time.Now().UTC()}})
 	return bk.UpdateIssue(org, id, service.IssuePatch{Comments: &comments, Author: author})
 }
 

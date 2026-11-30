@@ -50,7 +50,11 @@ package store
 //	omixor_channel_reads                          已讀(主鍵 (org, channel_id, member);last_read 是讀到的訊息號碼)
 //	omixor_incidents                              事件(主鍵 (org, id) = INC-<n>;pos 大的在前;純量欄位在本表、服務/後續工作/告警/時間軸在 omixor_incident_* 子表,見 pg_incident_task_children.go;舊的 data jsonb 不再寫;方法在 pg_incident.go)
 //	omixor_org_integrations                       組織設定文件(選用模組的設定,例如 GitHub、GitLab 模組的 github、gitlab)與外部 MCP 登記(主鍵 (org, kind),kind 是 github、gitlab、mcp;設定存在 data jsonb,方法在 pg_integration.go、pg_mcp.go)
+//	omixor_org_secrets                            組織的整合憑證(github、gitlab、gcp;主鍵 (org, kind);只存 secretbox 密文與非機密的提示,定義在 schema_org_secrets.go,方法在 pg_org_secret.go)
+//	omixor_content_origins                        任務與 Issue 的寫入者紀錄(schema_content_origin.go、pg_content_origin.go)
+//	omixor_runners、omixor_runner_runs            omixor-runner 回報的狀態與執行紀錄(定義在 schema_runner.go,方法在 pg_runner.go)
 //	omixor_org_system                             組織的系統設定(功能開關;主鍵 org;有改過的開關存在 features jsonb,方法在 pg_system.go)
+//	omixor_server_ldap                            網頁設定的 LDAP 登入(整台伺服器一列;服務帳號密碼只存密文,定義在 schema_server_ldap.go)
 //	omixor_server_features                        系統層的功能設定(整台伺服器一列,主鍵 id 固定是 'server';有改過的開關存在 features jsonb,方法在 pg_system.go)
 //
 // 「誰」欄位(22 個:created_by、author、assignee、member、from_actor/to_actor、commander、updated_by、事件的 actor、稽核的 actor…)存 actor id
@@ -545,6 +549,7 @@ create table omixor_tokens (
   last_used_at timestamp with time zone,
   expires_at timestamp with time zone,
   revoked_at timestamp with time zone,
+  web boolean not null default false,
   constraint omixor_tokens_pkey primary key (id),
   constraint omixor_tokens_token_hash_key unique (token_hash)
 );
@@ -625,6 +630,8 @@ create index omixor_actors_agent_org ON omixor_actors using btree (org) where (k
 create index omixor_agent_task_notes_id ON omixor_agent_task_notes using btree (org, task_id, id);
 create index omixor_agent_tasks_agent ON omixor_agent_tasks using btree (org, agent_id, status);
 create index omixor_audit_at ON omixor_audit using btree (at desc);
+create index omixor_audit_org_id ON omixor_audit using btree (org, id desc);
+create index omixor_channel_messages_org_at ON omixor_channel_messages using btree (org, at desc);
 create index omixor_channel_members_member ON omixor_channel_members using btree (org, member);
 create index omixor_channel_mentions_member ON omixor_channel_mentions using btree (org, member);
 create index omixor_channel_messages_num ON omixor_channel_messages using btree (org, channel_id, number);
@@ -678,4 +685,4 @@ alter table omixor_project_repos add constraint omixor_project_repos_org_project
 alter table omixor_users add constraint fk_users_actor foreign key (actor_id, kind) references omixor_actors(id, kind) on delete restrict;
 alter table omixor_tokens add constraint omixor_tokens_user_id_fkey foreign key (user_id) references omixor_users(id);
 alter table omixor_issue_comments add constraint omixor_issue_comments_org_issue_id_fkey foreign key (org, issue_id) references omixor_issues(org, id) on update cascade on delete cascade;
-` + commitsSchemaSQL + schemaVersionDDL
+` + commitsSchemaSQL + orgSecretsSchemaSQL + moduleMigrationsLedgerSQL + runnerSchemaSQL + runnerSettingsSchemaSQL + runnerLogsOffSchemaSQL + serverLDAPSchemaSQL + contentOriginSchemaSQL + runnerHeldSchemaSQL + runConfirmSchemaSQL + schemaVersionDDL

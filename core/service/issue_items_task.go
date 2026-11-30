@@ -64,7 +64,7 @@ func (s *Service) bindItemTask(p *model.Principal, org string, issue *model.Issu
 		}
 		task, created = t, true
 	}
-	cr, err := s.claimPicked(p, org, g, task)
+	cr, err := s.claimPicked(p, org, g, task, nil)
 	if err != nil {
 		if created {
 			_, _ = s.saveTaskChange(org, *task, func(x *model.AgentTask) { x.Status = "canceled" })

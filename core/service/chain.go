@@ -382,10 +382,13 @@ func (s *Service) chainReport(p *model.Principal, org string, t *model.AgentTask
 		text = model.ChainReportPrefix + n.name(creator)
 		s.Audit(p, "chain.report", org, map[string]any{"task": t.ID, "to": creator})
 	}
-	t.Notes = append(t.Notes, model.AgentTaskNote{ID: uuid(), Author: model.SystemActorChain, Text: text, At: s.mt()})
+	before := t.Clone()
+	t.Notes = append(t.Notes, model.AgentTaskNote{ID: model.NewUUID(), Author: model.SystemActorChain, Text: text, At: s.mt()})
 	if err := s.Store.UpdateAgentTask(org, *t); err != nil {
 		s.Audit(p, "chain.report.error", org, map[string]any{"task": t.ID, "error": auditErrText(err)})
+		return
 	}
+	s.extendTaskOrigin(org, before, *t, "")
 }
 
 // reportedTo 任務有沒有「已回報給…」的備註(組織鏈回報過)

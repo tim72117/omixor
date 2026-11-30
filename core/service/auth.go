@@ -100,6 +100,7 @@ func (s *Service) resolveEvoleapUser(evoToken string) (*model.User, model.Time, 
 			u.EvoleapID = me.User.ID
 		}
 	}
+	bootstrapped := false
 	if u == nil {
 		n, err := s.Store.CountUsers()
 		if err != nil {
@@ -107,7 +108,7 @@ func (s *Service) resolveEvoleapUser(evoToken string) (*model.User, model.Time, 
 		}
 		if boot := strings.ToLower(strings.TrimSpace(s.Bootstrap)); n == 0 && boot != "" && email == boot {
 			u = &model.User{ID: RandID("u_", 9), EvoleapID: me.User.ID, Email: email, Role: "admin", CreatedAt: now}
-			s.Audit(&model.Principal{User: *u}, "bootstrap.admin", "", map[string]any{"evoleapId": me.User.ID})
+			bootstrapped = true
 		} else {
 			s.Audit(nil, "login.denied", "", map[string]any{"email": email, "evoleapId": me.User.ID})
 			return nil, now, fail(403, "這個帳號(%s)沒有 omixor 的權限,請 omixor 管理員加入", email)
@@ -131,25 +132,48 @@ func (s *Service) resolveEvoleapUser(evoToken string) (*model.User, model.Time, 
 	if err := s.saveUser(u); err != nil {
 		return nil, now, err
 	}
+	if bootstrapped { // 存好才有 actor 可以署名
+		s.Audit(&model.Principal{User: *u}, "bootstrap.admin", "", map[string]any{"evoleapId": me.User.ID})
+	}
 	return u, now, nil
 }
 
 // issueToken 替通過驗證的使用者發一個 omixor token(登入的共同尾段;via 是身分來源,只記在操作紀錄,"" 不記)
 func (s *Service) issueToken(u *model.User, device string, now model.Time, via string) (*LoginResult, error) {
-	return s.issueTokenTTL(u, device, now, via, s.TTL)
+	return s.issueTokenTTL(u, device, now, via, s.TTL, false)
 }
 
-// issueTokenTTL 同 issueToken,有效時間另外指定(0 = 不到期)
-func (s *Service) issueTokenTTL(u *model.User, device string, now model.Time, via string, ttl time.Duration) (*LoginResult, error) {
+// trimDevice 裝置名稱:去空白、空的用 fallback、最多 80 字
+func trimDevice(device, fallback string) string {
 	device = strings.TrimSpace(device)
 	if device == "" {
-		device = "未命名裝置"
+		device = fallback
 	}
 	if r := []rune(device); len(r) > 80 {
 		device = string(r[:80])
 	}
+	return device
+}
+
+// clientDevice 用戶端自己給的裝置名稱:WebDevicePrefix 保留給伺服器發的 web session(帶這個前綴的 token 當 Bearer 一律拒絕,
+// 而它又不是 web session,發出去就哪裡都不能用),所以改名
+func clientDevice(device, fallback string) string {
+	device = trimDevice(device, fallback)
+	if rest, ok := strings.CutPrefix(device, WebDevicePrefix); ok {
+		device = strings.TrimSuffix(WebDevicePrefix, ":") + "-" + rest
+	}
+	return device
+}
+
+// issueTokenTTL 同 issueToken,有效時間另外指定(0 = 不到期);web = 瀏覽器 session,只有 IssueWebSession 可以給 true
+func (s *Service) issueTokenTTL(u *model.User, device string, now model.Time, via string, ttl time.Duration, web bool) (*LoginResult, error) {
+	if web {
+		device = trimDevice(device, "未命名裝置")
+	} else {
+		device = clientDevice(device, "未命名裝置")
+	}
 	raw := RandID(TokenPrefix, 32)
-	t := model.Token{ID: RandID("t_", 9), UserID: u.ID, Device: device, CreatedAt: now, Hash: HashToken(raw)}
+	t := model.Token{ID: RandID("t_", 9), UserID: u.ID, Device: device, CreatedAt: now, Hash: HashToken(raw), Web: web}
 	if ttl > 0 {
 		exp := model.Time{Time: now.Add(ttl)}
 		t.ExpiresAt = &exp

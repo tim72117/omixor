@@ -218,12 +218,13 @@ func TestAuthzToolMarksMatchCoreTools(t *testing.T) {
 // 工具曝光與操作的角色憑證欄位互相對得上。已知差異(表上的工具不開給角色端點,但 service 允許角色憑證)列在白名單,
 // 不改行為;白名單的項目被修掉(兩邊一致了)時這個測試會要求把它從白名單拿掉。
 var toolAgentKnownDiff = map[string]string{
-	"agents":           "ListAgents/GetAgent 允許角色憑證看自己,MCP agents 只開管理端點(agent_context 取代)",
-	"chain":            "GetChain 允許角色憑證,MCP chain 只開管理端點(agent_context 帶上下游)",
-	"report_problem":   "走 CreateIssue(同 issue_create,角色憑證可以),MCP 的 report_problem 只開管理端點(ISS-68)",
-	"incidents":        "R-4:REST/service 對角色憑證開放事件,MCP 不開",
-	"incident_declare": "R-4",
-	"incident_update":  "R-4",
+	"agents":                  "ListAgents/GetAgent 允許角色憑證看自己,MCP agents 只開管理端點(agent_context 取代)",
+	"chain":                   "GetChain 允許角色憑證,MCP chain 只開管理端點(agent_context 帶上下游)",
+	"report_problem":          "走 CreateIssue(同 issue_create,角色憑證可以),MCP 的 report_problem 只開管理端點(ISS-68)",
+	"incidents":               "R-4:REST/service 對角色憑證開放事件,MCP 不開",
+	"incident_declare":        "R-4",
+	"incident_update":         "R-4",
+	"issue_decision_withdraw": "service / REST 允許角色憑證撤回自己提的,MCP 只開管理端點(舊 console 的同名工具也沒有開給角色端點)",
 }
 
 // 表上有 NeedDocRead 的工具,但 service 方法本身不檢查 docAccess(R-8 已修,目前沒有已知差異)

@@ -92,15 +92,8 @@ func (s *Service) ldapRefresh(u *model.User, t *model.OAuthToken, now time.Time)
 	if rerr == nil {
 		return time.Time{}, nil
 	}
-	reason := ""
-	switch {
-	case errors.Is(rerr, ldapauth.ErrNoEntry):
-		reason = "no-entry"
-	case errors.Is(rerr, ldapauth.ErrAccountDisabled):
-		reason = "directory-disabled"
-	case errors.Is(rerr, ldapauth.ErrNotInGroup):
-		reason = "not-in-group"
-	default:
+	reason := directoryGone(rerr)
+	if reason == "" {
 		log.Printf("OAuth refresh:向 LDAP 確認帳號 %s 失敗:%v", account, rerr)
 		return time.Time{}, unavailable
 	}
@@ -109,6 +102,19 @@ func (s *Service) ldapRefresh(u *model.User, t *model.OAuthToken, now time.Time)
 	}
 	s.Audit(&model.Principal{User: *u, Via: model.ViaOAuth}, "oauth.revoked", t.Org, map[string]any{"via": "ldap", "username": account, "reason": reason})
 	return time.Time{}, oerr(400, "invalid_grant", "這個 LDAP 帳號已經不能登入,授權已撤銷")
+}
+
+// directoryGone Recheck 的錯誤代表「確定不能登入」時的原因代碼;"" = 目錄或設定的問題(不代表帳號有問題)
+func directoryGone(err error) string {
+	switch {
+	case errors.Is(err, ldapauth.ErrNoEntry):
+		return "no-entry"
+	case errors.Is(err, ldapauth.ErrAccountDisabled):
+		return "directory-disabled"
+	case errors.Is(err, ldapauth.ErrNotInGroup):
+		return "not-in-group"
+	}
+	return ""
 }
 
 // capOAuthExpiry 把新簽的 token 限制在 deadline 之前
@@ -123,7 +129,7 @@ func capOAuthExpiry(access, refresh *model.OAuthToken, resp *OAuthTokenResponse,
 	}
 }
 
-// RevokeUserOAuth 撤銷某位使用者全部的 OAuth 授權(伺服器管理員);回傳撤銷了幾列。停用帳號另外用 SaveUser
+// RevokeUserOAuth 撤銷某位使用者全部的 OAuth 授權(伺服器管理員);回傳撤銷了幾列。停用帳號會連登入一起撤銷(user_logins.go)
 func (s *Service) RevokeUserOAuth(p *model.Principal, email string) (int, error) {
 	if err := needServerAdmin(p); err != nil {
 		return 0, err
@@ -140,7 +146,8 @@ func (s *Service) RevokeUserOAuth(p *model.Principal, email string) (int, error)
 	return n, nil
 }
 
-// SetUserDisabled 停用或啟用已經存在的使用者(伺服器管理員;不會建立新使用者)。停用時一併撤銷 OAuth 授權,重新啟用也不會復活
+// SetUserDisabled 停用或啟用已經存在的使用者(伺服器管理員;不會建立新使用者)。停用時撤銷這個人全部的登入與授權
+// (SaveUser,見 user_logins.go),重新啟用也不會復活
 func (s *Service) SetUserDisabled(p *model.Principal, email string, disabled bool) error {
 	if err := needServerAdmin(p); err != nil {
 		return err
@@ -149,12 +156,7 @@ func (s *Service) SetUserDisabled(p *model.Principal, email string, disabled boo
 	if err != nil {
 		return err
 	}
-	if _, err := s.SaveUser(p, u.Email, nil, &disabled); err != nil {
-		return err
-	}
-	if disabled {
-		_, err = s.RevokeUserOAuth(p, u.Email)
-	}
+	_, err = s.SaveUser(p, u.Email, nil, &disabled)
 	return err
 }
 

@@ -1,9 +1,9 @@
 import Foundation
 
-// 角色執行日誌(App 版;web 版在 console/internal/core/agent_runlog.go,欄位名稱與上限照同一份):
+// 角色執行日誌(欄位名稱與上限沿用舊 console 的版本,它已移除):
 // 自動執行每跑一筆,依序記下 Claude stream-json 的文字、工具呼叫、工具結果與錯誤,事後能查「角色到底有沒有呼叫 omixor 工具、是誰回報的」。
 // 存放:agent-run-logs.json(和 agent-runner.json 同一個資料夾),每個組織只留最近 keep 筆。
-// 與 web 版的差別:沒有「伺服器確認的呼叫」(server_call;角色端點在 omixor server 上),serverCalls 一律 0。
+// 與舊 web 版的差別:沒有「伺服器確認的呼叫」(server_call;角色端點在 omixor server 上),serverCalls 一律 0。
 
 /// 上限(和 Go 的 runLog* 常數同值)
 enum RunLogLimits {

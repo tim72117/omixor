@@ -22,7 +22,9 @@ func (Unsupported) AnswerDecision(string, string, service.DecisionAnswer) (*mode
 func (Unsupported) WithdrawDecision(string, string) (*model.Decision, error) {
 	return nil, errUnsupported
 }
-func (Unsupported) ReopenDecision(string, string) (*model.Decision, error) { return nil, errUnsupported }
+func (Unsupported) ReopenDecision(string, string) (*model.Decision, error) {
+	return nil, errUnsupported
+}
 func (Unsupported) DecisionToIssue(string, string, service.DecisionToIssueInput) (*service.DecisionIssueResult, error) {
 	return nil, errUnsupported
 }

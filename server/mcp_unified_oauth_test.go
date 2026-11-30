@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +11,7 @@ import (
 	"omixor-core/config"
 	"omixor-core/mcp"
 	"omixor-core/service"
+	"omixor-core/testutil"
 )
 
 // 統一入口 /mcp 的 OAuth(帳號層級、唯讀):resource = <public>/mcp
@@ -198,10 +197,7 @@ func TestUnifiedWithoutOAuth(t *testing.T) {
 
 // 觀測:統一入口也記沒帶 token / 帶 omo_ 的請求(resource 用 <public>/mcp 判斷 token_state),omx_ 不記
 func TestUnifiedObserveLog(t *testing.T) {
-	var buf bytes.Buffer
-	old := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(old)
+	buf := testutil.CaptureLog(t)
 	o := newOAHTTP(t)
 	access, _, _, _ := o.accountLogin()
 	buf.Reset()

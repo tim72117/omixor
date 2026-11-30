@@ -88,7 +88,8 @@ swift build -c release --product omixor-mcp   # 產生 .build/release/omixor-mcp
 | `work_item_create` / `work_item_move` | 建立工作項目(可掛到事件後續);移動看板欄位 |
 | `pipeline_update` | 重新執行、取消 run,或寫入 AI 失敗診斷 |
 | `request_approval` | 送出待人核准的請求 |
-| `log_append` / `activity_post` | 寫日誌、發動態 |
+| `log_append` / `activity_post` | 寫日誌、發動態(只寫在 App 裡,不會寫到 server 的動態牆) |
+| `activity` | 讀 server 組織的動態牆(唯讀);core 的工具,App 連 server 時轉送 |
 | `voice_submit` / `voice_jobs` | 分派旁白語音批次、查批次狀態(發佈只能由人在 app 裡按) |
 | `site_visitors` | 讀 evoleap 網站的會員與訪客統計 |
 | `issue_create` / `issue_update` / `issues` | 存入、更新、查詢 Issue |
@@ -106,7 +107,9 @@ swift build -c release --product omixor-mcp   # 產生 .build/release/omixor-mcp
 
 依 AI 治理原則,**核准 AI 請求、核准部署、回滾、調整自動化自主程度、切換整合、發佈 Facebook 貼文**只能由人在 app 裡做。MCP 用戶端需要這類變更時,用 `request_approval` 送出請求,之後用 `get approvals` 查結果。
 
-MCP 對 core 工具的處理:`issue_decisions` 等 core 工具由 App 原樣轉給 core server,工具定義(含 `_meta.ui`)照 server 回的清單列出,`resources/list`、`resources/read`(`ui://` 畫面)也原樣轉送,App 不改內容。與 console 的差異(以程式為準):`issue_decision_withdraw`、`issue_decision_reopen` 是 console 自己登記的工具,App 的核心工具清單沒有;`agent_task_delegate` 是 App 自己的實作(走 REST `/agent-tasks/delegate`,`agent` 是委派者),console 的人類端點則直接隱藏並拒絕它。
+工具名稱的歸屬:App 只把 core 工具(`MCPHandler.coreTools`)轉給 server。server 編進的選用模組也有 `fb_*`、`github*`、`gcp*`、`site_visitors`、`voice_*` 這些名稱,一律由 App 自己的實作處理(`tools/list` 只列 App 的定義);core 的 `orgs`、`activity_post` 也一樣(`activity_post` 只寫本機動態,所以 `activity` 讀不到它);server 的其他模組工具(`gitlab*`、`jira_*`、`office_*`)在 App 的 MCP 不列也不轉送,要用就直接連 server 的 MCP 端點。
+
+MCP 對 core 工具的處理:`issue_decisions` 等 core 工具由 App 原樣轉給 core server,工具定義(含 `_meta.ui`)照 server 回的清單列出,`resources/list`、`resources/read`(`ui://` 畫面)也原樣轉送,App 不改內容。撤回與重新開啟(`issue_decision_withdraw`、`issue_decision_reopen`)也是 core 工具,一樣轉送(server 版本太舊、清單裡沒有時回錯誤)。與 server 人類端點的差異(以程式為準):`agent_task_delegate` 是 App 自己的實作(走 REST `/agent-tasks/delegate`,`agent` 是委派者),server 的人類端點則直接隱藏並拒絕它。
 
 程式在 `Sources/Omixor/MCP/`:`MCPHandler` 是協定與工具(直接讀寫 `AppState`),`MCPServer` 是 HTTP 傳輸;`Sources/OmixorMCP/` 是 stdio 轉接。測試:`swift test`。
 
@@ -150,7 +153,7 @@ omixor 呼叫外部服務都透過「連線」:每個連線是一個網址加上
 
 每個角色有職責、角色設定(給 AI 的說明)與例行任務,和 Issue 一樣存在 omixor-local 或 omixor server。omixor 不自己跑 AI:任務(人在畫面上指派、例行任務到時間自動排,或 AI 用 `agent_task_create` 指派)排著等領取;在 Claude Code 貼上「複製給 Claude Code」的那段話,AI 就會以角色身分用 `agent_task_claim` 領取、照角色設定做,用 `agent_task_report` 回報過程與結果,需要人決定時標成「需要協助」。角色可在畫面上按「新增角色」,或請 AI 用 `agent_upsert` 隨時新增或修改。預設角色:訪客分析師、旁白製作、Issue 整理員、課程開發、行銷。
 
-AI 自動化另有「需要處理」「執行日誌」分頁(對應 console 的同名頁籤,說明見 omixor 文件櫃 DOC-28《docs/release-notes-2026-11.md》);返回上一頁用 ⌘[。
+AI 自動化另有「需要處理」「執行日誌」分頁(對應舊 console 的同名頁籤,說明見 omixor 文件櫃 DOC-28《docs/release-notes-2026-11.md》);返回上一頁用 ⌘[。
 
 ## 組織(側邊欄最上方 / 設定 › 組織)
 

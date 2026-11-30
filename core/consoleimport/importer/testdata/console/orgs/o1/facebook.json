@@ -1,0 +1,14 @@
+{
+ "apiVersion": "v23.0",
+ "mode": "page_token",
+ "pages": [
+  {"category": "Education", "id": "111", "link": "", "managed": true, "name": "Our page", "picture": ""},
+  {"category": "", "id": "222", "link": "", "managed": false, "name": "Other", "picture": ""}
+ ],
+ "drafts": [
+  {"author": "agent:writer", "createdAt": "2026-10-05T00:00:00Z", "id": "FD-4", "imageURL": "", "link": "", "localImage": "/Users/someone/pic.png", "message": "", "pageId": "111", "source": "", "status": "draft", "updatedAt": "2026-10-05T00:00:00Z"},
+  {"author": "tim@example.com", "createdAt": "2026-10-04T00:00:00Z", "id": "FD-3", "imageURL": "https://example.com/a.png", "link": "https://example.com", "localImage": "", "message": "scheduled one", "pageId": "111", "postId": "111_900", "scheduledFor": "2026-12-24T08:00:00Z", "source": "doc:DOC-3", "status": "scheduled", "updatedAt": "2026-10-04T00:00:00Z"},
+  {"author": "tim@example.com", "createdAt": "2026-10-02T00:00:00Z", "id": "FD-2", "imageURL": "", "link": "", "localImage": "", "message": "already out", "pageId": "111", "postId": "111_800", "publishedAt": "2026-10-03T00:00:00Z", "publishedBy": "tim@example.com", "source": "", "status": "published", "updatedAt": "2026-10-03T00:00:00Z"},
+  {"author": "mcp", "createdAt": "2026-10-01T00:00:00Z", "id": "FD-1", "imageURL": "", "link": "", "localImage": "", "message": "plain draft", "pageId": "111", "proposedTime": "2026-12-01T08:00:00Z", "source": "", "status": "draft", "updatedAt": "2026-10-01T00:00:00Z"}
+ ]
+}

@@ -9,6 +9,10 @@ import "time"
 const (
 	// OAuthTokenPrefix OAuth access / refresh token 的前綴(使用者 token 是 omx_)
 	OAuthTokenPrefix = "omo_"
+	// OAuthRefreshPrefix OAuth refresh token 的前綴
+	OAuthRefreshPrefix = "omr_"
+	// OAuthCodePrefix OAuth 授權碼的前綴
+	OAuthCodePrefix = "omc_"
 	// OAuthScopeRead 唯讀 MCP 的 scope(預設授予的 scope)
 	OAuthScopeRead = "mcp:read"
 	// OAuthScopeWrite 受限寫入的 scope(隱含 mcp:read):只開放 OAuthWriteTools 那組協作工具、不是伺服器管理員(Principal.ServerAdmin 對它一律 false);
@@ -23,6 +27,13 @@ const (
 	// OAuthScopeOffline 只用來宣告「可以拿 refresh token」;不會出現在授予的 scope 裡
 	OAuthScopeOffline = "offline_access"
 )
+
+// UserTokenPrefix 使用者 token 的前綴(core/service 的 TokenPrefix 就是它)
+const UserTokenPrefix = "omx_"
+
+// SecretTokenPrefixes 所有「不能進 log / 回報文字」的 token 前綴(使用者 token、OAuth access / refresh、授權碼);
+// core/redact 用它組遮蔽規則,新增前綴只改這裡
+var SecretTokenPrefixes = []string{UserTokenPrefix, OAuthTokenPrefix, OAuthRefreshPrefix, OAuthCodePrefix}
 
 // OAuthToken 的 Kind
 const (

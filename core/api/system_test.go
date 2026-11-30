@@ -29,7 +29,7 @@ func TestSystemAPI(t *testing.T) {
 	if _, err := alice.SaveSystemSettings("o1", service.SystemSettingsInput{Features: map[string]bool{"channels": false}}); status(err) != 403 {
 		t.Fatal("成員不能改", err)
 	}
-	v, err = boss.SaveSystemSettings("o1", service.SystemSettingsInput{Features: map[string]bool{"channels": false, "monitoring.visitors": false}})
+	v, err = boss.SaveSystemSettings("o1", service.SystemSettingsInput{Features: map[string]bool{"channels": false, "incidents.stats": false}})
 	if err != nil || !v.CanEdit || v.UpdatedBy != "boss@example.com" {
 		t.Fatal(v, err)
 	}
@@ -41,7 +41,7 @@ func TestSystemAPI(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	for _, f := range got.Features {
-		if (f.Key == "channels" && f.Enabled) || (f.Key == "monitoring.visitors" && f.Enabled) {
+		if (f.Key == "channels" && f.Enabled) || (f.Key == "incidents.stats" && f.Enabled) {
 			t.Fatalf("成員讀到改過的:%+v", f)
 		}
 	}

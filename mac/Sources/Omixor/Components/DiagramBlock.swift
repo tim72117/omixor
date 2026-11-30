@@ -5,8 +5,9 @@ import SwiftUI
 // 以及第一行有效內容是 flowchart / graph 的 ```mermaid(其他 Mermaid 圖型照原本顯示程式碼)。同 web 的 components/Diagram.tsx。
 //
 // 渲染:交給 core server 的 MCP 工具 wireframe_render / flowchart_render(core/tools/wireframe、core/tools/flowchart,
-// 只有核心一份渲染器)。core 沒有渲染用的 REST 端點(web 的 POST /api/action/diagram_svg 是 omixor-web 自己的),
-// 所以走 App 已經在用的 server 管理端點 MCP(IssueRemote.mcp,/mcp/org/<組織>;本機模式是本機守護服務),只傳 spec、不帶 save,不會改到文件。
+// 只有核心一份渲染器)。App 走已經在用的 server 管理端點 MCP
+// (IssueRemote.mcp,/mcp/org/<組織>;本機模式是本機守護服務),只傳 spec、不帶 save,不會改到文件。core 另有 REST
+// POST /api/orgs/<組織>/diagram/render,App 沒用。
 //
 // 顯示:SVG 一律轉成圖片(NSImage(data:),系統的 SVG 解碼器只畫圖形,不執行腳本、不載入外部資源),
 // 不放進網頁、也不當 HTML 執行。渲染失敗(描述有錯、server 連不上、SVG 解不開)時顯示錯誤與原始描述。

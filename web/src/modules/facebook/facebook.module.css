@@ -1,0 +1,25 @@
+/* 粉絲專頁(plugin facebook)自己的樣式。和全域 class(.row、.col、.caption、.btn…)疊在同一個元素、又設定同一個屬性時,用重複的 class 提高權重(.x.x)。 */
+.wrap { padding: 24px; max-width: 760px; }
+.pad12 { padding: 12px; }
+.nowrap { white-space: nowrap; }
+.selectable { user-select: text; }
+.pre { white-space: pre-wrap; word-break: break-word; }
+.orange { color: var(--orange); }
+
+.kpiGrid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.kpi { gap: 4px; }
+.kpiValue { font-size: var(--fs-2xl); font-weight: 600; }
+
+/* 草稿:左邊清單、右邊編輯器;窄畫面疊起來 */
+.layout { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 12px; align-items: start; }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+.draftRow { text-align: left; width: 100%; }
+.draftRow.on { outline: 2px solid var(--accent); }
+.postRow { align-items: flex-start; }
+.thumb { width: 72px; height: 72px; object-fit: cover; border-radius: var(--r-sm); flex: none; }
+.preview { max-width: 100%; max-height: 220px; border-radius: var(--r-sm); object-fit: contain; align-self: flex-start; }
+.textarea { min-height: 140px; resize: vertical; }
+.when { width: auto; }
+.hint { max-width: 640px; }
+.code { font-family: var(--mono, monospace); }
+.uri { word-break: break-all; }

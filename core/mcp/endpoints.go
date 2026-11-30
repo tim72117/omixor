@@ -286,7 +286,7 @@ func AdminEndpoint(cfg AdminEndpointConfig) http.Handler {
 	}
 	extra := map[string]bool{}
 	extraNames := []string{}
-	for _, t := range cfg.Tools {
+	for _, t := range append(ModuleTools(cfg.Tools), cfg.Tools...) {
 		srv.Add(t)
 		n := t.Def["name"].(string)
 		allow[n] = true

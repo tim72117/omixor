@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"omixor-core/model"
+	"omixor-core/pkce"
 	"omixor-core/store"
 )
 
@@ -64,7 +65,7 @@ func gitlabVerifier(binding string) string {
 }
 
 func gitlabAuthorizeURL(g *GitLabLogin, callbackPath, state, binding string) string {
-	challenge := base64.RawURLEncoding.EncodeToString(HashToken(gitlabVerifier(binding)))
+	challenge := pkce.Challenge(gitlabVerifier(binding))
 	return g.Client.AuthorizeURL(g.Public+callbackPath, state, challenge)
 }
 

@@ -9,5 +9,9 @@
 package main
 
 import (
+	_ "omixor-core/modules/facebook"     // 粉絲專頁:貼文、成效、草稿,管理員發佈(功能 automation.facebook)
 	_ "omixor-core/modules/integrations" // 程式碼倉庫:組織的 GitHub、GitLab 設定(/api/orgs/{org}/integrations/github|gitlab,功能 development.repos)
+	_ "omixor-core/modules/jira"         // Jira 匯入 Issue(功能 development.jira)
+	_ "omixor-core/modules/visitors"     // 網站訪客統計(功能 monitoring.visitors)
+	_ "omixor-core/modules/voice"        // 旁白發佈:派工給本機代理、審閱後發佈(功能 pipelines.voice)
 )

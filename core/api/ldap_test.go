@@ -7,18 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"omixor-core/ldapauth"
+	"omixor-core/ldapauth/ldaptest"
 	"omixor-core/service"
 )
-
-type ldapDir struct{}
-
-func (ldapDir) Authenticate(u, p string) (*ldapauth.Identity, error) {
-	if u == "amy" && p == "pw" {
-		return &ldapauth.Identity{ID: "amy", Name: "Amy", Email: "amy@corp.test"}, nil
-	}
-	return nil, ldapauth.ErrInvalidCredentials
-}
 
 func postJSON(t *testing.T, url, body, bearer string) (int, map[string]any) {
 	t.Helper()
@@ -46,7 +37,7 @@ func TestLDAPLoginHTTP(t *testing.T) {
 		t.Fatalf("沒啟用:%d %v", code, out)
 	}
 
-	e.svc.LDAP = ldapDir{}
+	e.svc.LDAP = &ldaptest.Directory{Users: map[string]ldaptest.Entry{"amy": {PW: "pw", Name: "Amy", Mail: "amy@corp.test"}}}
 	// 密碼錯:401
 	if code, _ := postJSON(t, e.srv.URL+"/api/auth/ldap", `{"username":"amy","password":"nope"}`, ""); code != 401 {
 		t.Fatalf("密碼錯:%d", code)

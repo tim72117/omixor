@@ -10,40 +10,21 @@ import (
 	"time"
 
 	"omixor-core/ldapauth"
+	"omixor-core/ldapauth/ldaptest"
 	"omixor-core/model"
 	"omixor-core/service"
 	"omixor-core/store"
 	"omixor-core/storetest"
 )
 
-// fakeDirectory 假的 LDAP 目錄:帳號 → 密碼與資料
-type fakeDirectory struct {
-	users map[string]fakeEntry
-	err   error // 非 nil:模擬連不上等設定問題
-	calls int
-}
-type fakeEntry struct{ pw, name, mail string }
-
-func (f *fakeDirectory) Authenticate(username, password string) (*ldapauth.Identity, error) {
-	f.calls++
-	if f.err != nil {
-		return nil, f.err
-	}
-	u, ok := f.users[username]
-	if !ok || u.pw != password {
-		return nil, ldapauth.ErrInvalidCredentials
-	}
-	return &ldapauth.Identity{ID: username, Name: u.name, Email: u.mail, DN: "cn=" + username}, nil
-}
-
-func ldapEnv(t *testing.T) (*service.Service, *fakeDirectory, store.Store) {
+func ldapEnv(t *testing.T) (*service.Service, *ldaptest.Directory, store.Store) {
 	t.Helper()
 	st := storetest.New(t)
-	dir := &fakeDirectory{users: map[string]fakeEntry{
-		"amy":   {pw: "pw-amy", name: "Amy Lin", mail: "Amy@Corp.Test"},
-		"boss":  {pw: "pw-boss", name: "Boss", mail: "boss@corp.test"},
-		"noml":  {pw: "pw-n", name: "No Mail"},
-		"carol": {pw: "pw-c", name: "Carol", mail: "carol@corp.test"},
+	dir := &ldaptest.Directory{Users: map[string]ldaptest.Entry{
+		"amy":   {PW: "pw-amy", Name: "Amy Lin", Mail: "Amy@Corp.Test"},
+		"boss":  {PW: "pw-boss", Name: "Boss", Mail: "boss@corp.test"},
+		"noml":  {PW: "pw-n", Name: "No Mail"},
+		"carol": {PW: "pw-c", Name: "Carol", Mail: "carol@corp.test"},
 	}}
 	now := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	svc := &service.Service{Store: st, TTL: 90 * 24 * time.Hour, LDAP: dir, LDAPAdmins: []string{"boss"},
@@ -192,7 +173,7 @@ func TestLoginWithLDAPDisabledAndErrors(t *testing.T) {
 	}
 
 	// 目錄連不上、服務帳號壞掉:給登入的人一句通用的話,不洩漏內部細節
-	dir.err = errors.New("LDAP 服務帳號 bind 失敗:cn=Administrator password=hunter2")
+	dir.Err = errors.New("LDAP 服務帳號 bind 失敗:cn=Administrator password=hunter2")
 	_, err := svc.LoginWithLDAP("carol", "pw-c", "", "1.1.1.1")
 	if statusOf(err) != 502 || strings.Contains(err.Error(), "Administrator") || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("目錄錯誤:%v", err)
@@ -212,11 +193,11 @@ func TestLoginWithLDAPAccountLockout(t *testing.T) {
 			t.Fatalf("第 %d 次:%v", i+1, err)
 		}
 	}
-	before := dir.calls
+	before := dir.Calls
 	// 第 6 次:就算密碼對了也擋,而且不送到目錄
 	_, err := svc.LoginWithLDAP("amy", "pw-amy", "", ip(6))
-	if statusOf(err) != 429 || !strings.Contains(err.Error(), "連續輸錯太多次") || dir.calls != before {
-		t.Fatalf("要擋:%v 目錄被呼叫 %d 次", err, dir.calls-before)
+	if statusOf(err) != 429 || !strings.Contains(err.Error(), "連續輸錯太多次") || dir.Calls != before {
+		t.Fatalf("要擋:%v 目錄被呼叫 %d 次", err, dir.Calls-before)
 	}
 	// 別的帳號不受影響
 	if _, err := svc.LoginWithLDAP("carol", "pw-c", "", ip(7)); err != nil {
@@ -248,11 +229,11 @@ func TestLoginWithLDAPAccountLockout(t *testing.T) {
 		t.Fatalf("成功後重新算:%v", err)
 	}
 	// 目錄連不上不算輸錯:不能因為伺服器那邊壞掉就把人擋住
-	dir.err = errors.New("連不到 LDAP 伺服器")
+	dir.Err = errors.New("連不到 LDAP 伺服器")
 	for i := 0; i < 8; i++ {
 		_, _ = svc.LoginWithLDAP("carol", "pw-c", "", ip(70+i))
 	}
-	dir.err = nil
+	dir.Err = nil
 	if _, err := svc.LoginWithLDAP("carol", "pw-c", "", ip(80)); err != nil {
 		t.Fatalf("基礎設施錯誤不該計入:%v", err)
 	}
@@ -264,11 +245,11 @@ func TestLoginWithLDAPRateLimit(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		_, _ = svc.LoginWithLDAP("amy", "wrong", "", "9.9.9.9")
 	}
-	before := dir.calls
+	before := dir.Calls
 	if _, err := svc.LoginWithLDAP("amy", "pw-amy", "", "9.9.9.9"); statusOf(err) != 429 {
 		t.Fatalf("同一個來源要被擋:%v", err)
 	}
-	if dir.calls != before {
+	if dir.Calls != before {
 		t.Fatal("被擋的請求不該送到 LDAP")
 	}
 	// 別的來源不受影響
@@ -333,7 +314,7 @@ func TestLDAPFailuresReservedBeforeDirectory(t *testing.T) {
 		t.Fatal("共用計數要已經滿了")
 	}
 	// 目錄故障不算次數
-	fd.err = errors.New("down")
+	fd.Err = errors.New("down")
 	for i := 0; i < 12; i++ {
 		if _, err := svc.ProveLDAP(svc.LDAPSettings(), "carol", "x", "1.1.1.1"); service.Code(err) != 502 {
 			t.Fatalf("目錄故障:%v", err)
@@ -362,5 +343,22 @@ func TestVerifyDirectoryOwnRate(t *testing.T) {
 	}
 	if _, err := svc.VerifyDirectory(svc.LDAPSettings(), "amy", "pw-amy", "9.9.9.9"); err != nil {
 		t.Fatal("共用的限額不受影響:", err)
+	}
+}
+
+// 宿主固定的使用者(omixor-local 的本機使用者)移除不掉:說明要給做得到的做法,不能叫人「移除這筆」;仍然不自動對上
+func TestLDAPPendingHostUserMessage(t *testing.T) {
+	svc, _, st := ldapEnv(t)
+	if err := st.SaveUser(model.User{ID: "u_local", Email: "amy@corp.test", Role: "admin", CreatedAt: model.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.LoginWithLDAP("amy", "pw-amy", "Mac", "1.1.1.1")
+	if statusOf(err) != 403 || !strings.Contains(err.Error(), "移除這筆") {
+		t.Fatalf("一般預先加入的人:%v", err)
+	}
+	svc.HostUserEmail = "amy@corp.test"
+	_, err = svc.LoginWithLDAP("amy", "pw-amy", "Mac", "1.1.1.1")
+	if statusOf(err) != 403 || strings.Contains(err.Error(), "移除這筆") || !strings.Contains(err.Error(), "OMIXOR_LOCAL_USER") || !strings.Contains(err.Error(), "OMIXOR_LDAP_TRUST_MAIL=true") {
+		t.Fatalf("本機使用者:%v", err)
 	}
 }

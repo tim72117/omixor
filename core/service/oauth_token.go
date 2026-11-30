@@ -3,14 +3,13 @@ package service
 // oauth_token.go token 端點:授權碼換 token(PKCE)、refresh 輪替
 
 import (
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"time"
 
 	"omixor-core/model"
+	"omixor-core/pkce"
 	"omixor-core/store"
 )
 
@@ -32,9 +31,7 @@ type OAuthTokenRequest struct {
 }
 
 func pkceOK(verifier, challenge string) bool {
-	sum := sha256.Sum256([]byte(verifier))
-	got := base64.RawURLEncoding.EncodeToString(sum[:])
-	return subtle.ConstantTimeCompare([]byte(got), []byte(challenge)) == 1
+	return subtle.ConstantTimeCompare([]byte(pkce.Challenge(verifier)), []byte(challenge)) == 1
 }
 
 // oauthIssue 由上一代(授權碼或被輪替的 refresh)簽發新的 access 與 refresh;scope 一律沿用上一代的(只能相同或更窄,不會升級)

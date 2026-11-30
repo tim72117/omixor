@@ -508,7 +508,7 @@ func (s *Service) PromoteItem(p *model.Principal, org, issueRef, itemRef string,
 	if project == nil {
 		project = &c.issue.Project
 	}
-	issue, err := s.CreateIssue(p, org, IssueInput{Title: c.it.Title, Body: body.String(), Priority: prio, Labels: in.Labels, Source: key, Project: project})
+	issue, err := s.CreateIssue(p, org, IssueInput{derived: true, Title: c.it.Title, Body: body.String(), Priority: prio, Labels: in.Labels, Source: key, Project: project})
 	if err != nil {
 		return nil, err
 	}

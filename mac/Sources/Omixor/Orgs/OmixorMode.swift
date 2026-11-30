@@ -1,6 +1,6 @@
 import Foundation
 
-// 兩種資料來源,完全切開(同 Go 版 console/internal/core/mode.go):
+// 兩種資料來源,完全切開:
 //
 //   本機:組織清單存在這台 Mac 的 orgs.json,不用登入;Issue、角色與任務、組織鏈、頻道、文件櫃存在 App 啟動的本機守護服務
 //         (LocalCore.swift,127.0.0.1 的 omixor-local),和遠端走同一套用戶端(IssueServerConfig.current 決定連哪台)

@@ -206,8 +206,16 @@ struct CoreModule: Codable, Equatable, Identifiable {
 enum ServerModule {
     /// 程式碼倉庫(GitHub、GitLab 設定;功能 development.repos;core/modules/integrations)
     static let integrations = "integrations"
-    /// App 認得的全部模組(某個模組確定沒有、但還沒讀到模組清單時,其他的當作有)
-    static let known = [integrations]
+    /// Jira 匯入 Issue(功能 development.jira;core/modules/jira;App 沒有畫面)
+    static let jira = "jira"
+    /// 粉絲專頁(功能 automation.facebook;core/modules/facebook)
+    static let facebook = "facebook"
+    /// 網站訪客(功能 monitoring.visitors;core/modules/visitors)
+    static let visitors = "visitors"
+    /// 旁白發佈(功能 pipelines.voice;core/modules/voice)
+    static let voice = "voice"
+    /// App 認得的全部模組(有功能開關的;某個模組確定沒有、但還沒讀到模組清單時,其他的當作有)
+    static let known = [integrations, jira, facebook, visitors, voice]
 }
 
 /// 畫面用的功能開關(AppState.features):組織層加上系統層
@@ -267,11 +275,18 @@ struct FeatureFlags: Equatable {
     /// 實際開不開:系統層沒開放的一律關;清單裡有的照 core 的 enabled(已含組織層與頁面規則);
     /// 清單裡沒有的當作沒有(關),很舊的 core 例外(當作開)
     func enabled(_ key: String) -> Bool {
-        if let m = FeatureFallback.module(of: FeatureFallback.legacyKeys[key] ?? key), !hasModule(m) { return false }   // 模組沒編進來:功能不存在
+        if moduleAbsent(FeatureFallback.legacyKeys[key] ?? key) { return false }   // 模組沒編進來:功能不存在
         let key = currentKey(key)
         if !serverHas(key) { return false }
         if let f = settings.features.first(where: { $0.key == key }) { return f.enabled }
         return unlistedOn
+    }
+
+    /// 這個功能的模組沒編進 server。從核心搬進模組的功能(formerlyCore),server 的清單還列著它時照清單:
+    /// 搬之前的舊版 server 模組清單沒有這個模組,但功能在它的核心裡
+    private func moduleAbsent(_ key: String) -> Bool {
+        guard let e = FeatureFallback.entry(key), let m = e.module, !hasModule(m) else { return false }
+        return !(e.formerlyCore && settings.features.contains { $0.key == key })
     }
 
     /// 系統層有沒有開放(沒登記的 key 不擋)
@@ -403,6 +418,8 @@ enum FeatureFallback {
         var systemDefaultOverride: Bool? = nil
         /// 屬於哪個選用模組(nil = 核心功能);server 沒編進這個模組時這個功能不存在
         var module: String? = nil
+        /// 原本是核心功能、後來搬進模組(見 FeatureFlags.moduleAbsent)
+        var formerlyCore = false
         var systemDefault: Bool { systemDefaultOverride ?? (required || !experimental) }
     }
 
@@ -417,11 +434,14 @@ enum FeatureFallback {
         // 組織追蹤的 repo 與它們的 PR、Actions(真實資料)。原本的 development.github(GitHub 分頁)併進來了,見 legacyKeys
         .init(key: "development.repos", name: "Repositories", parent: "development", experimental: false, defaultOn: true, required: false,
               module: ServerModule.integrations),
+        .init(key: "development.jira", name: "Jira 匯入", parent: "development", experimental: false, defaultOn: true, required: false,
+              module: ServerModule.jira),
         .init(key: "pipelines", name: "CI/CD", parent: nil, experimental: false, defaultOn: true, required: false),
         .init(key: "pipelines.runs", name: "執行紀錄", parent: "pipelines", experimental: true, defaultOn: false, required: false),
         .init(key: "pipelines.deployments", name: "部署", parent: "pipelines", experimental: true, defaultOn: false, required: false),
         .init(key: "pipelines.environments", name: "環境", parent: "pipelines", experimental: true, defaultOn: false, required: false),
-        .init(key: "pipelines.voice", name: "旁白發佈", parent: "pipelines", experimental: false, defaultOn: false, required: false),
+        .init(key: "pipelines.voice", name: "旁白發佈", parent: "pipelines", experimental: false, defaultOn: false, required: false,
+              module: ServerModule.voice, formerlyCore: true),
         .init(key: "infrastructure", name: "伺服器與服務", parent: nil, experimental: false, defaultOn: true, required: false),
         .init(key: "infrastructure.services", name: "服務", parent: "infrastructure", experimental: true, defaultOn: false, required: false),
         .init(key: "infrastructure.servers", name: "伺服器", parent: "infrastructure", experimental: true, defaultOn: false, required: false),
@@ -432,7 +452,8 @@ enum FeatureFallback {
         .init(key: "monitoring.dashboards", name: "儀表板", parent: "monitoring", experimental: true, defaultOn: false, required: false),
         .init(key: "monitoring.logs", name: "日誌", parent: "monitoring", experimental: true, defaultOn: false, required: false),
         .init(key: "monitoring.rules", name: "規則", parent: "monitoring", experimental: true, defaultOn: false, required: false),
-        .init(key: "monitoring.visitors", name: "網站訪客", parent: "monitoring", experimental: false, defaultOn: false, required: false),
+        .init(key: "monitoring.visitors", name: "網站訪客", parent: "monitoring", experimental: false, defaultOn: false, required: false,
+              module: ServerModule.visitors, formerlyCore: true),
         .init(key: "incidents", name: "事件", parent: nil, experimental: false, defaultOn: true, required: false),
         .init(key: "incidents.list", name: "事件", parent: "incidents", experimental: false, defaultOn: true, required: false),
         .init(key: "incidents.oncall", name: "值班", parent: "incidents", experimental: true, defaultOn: false, required: false),
@@ -443,10 +464,12 @@ enum FeatureFallback {
         .init(key: "automation.dispatch", name: "派發", parent: "automation", experimental: false, defaultOn: true, required: false),
         .init(key: "automation.chain", name: "組織鏈", parent: "automation", experimental: false, defaultOn: true, required: false),
         .init(key: "automation.runner", name: "自動執行", parent: "automation", experimental: false, defaultOn: true, required: false),
-        .init(key: "automation.facebook", name: "粉絲專頁", parent: "automation", experimental: false, defaultOn: true, required: false),
         .init(key: "automation.flows", name: "自動化流程", parent: "automation", experimental: true, defaultOn: false, required: false),
         .init(key: "automation.runs", name: "執行紀錄", parent: "automation", experimental: true, defaultOn: false, required: false),
         .init(key: "automation.insights", name: "成效", parent: "automation", experimental: true, defaultOn: false, required: false),
+        // 模組登記的分頁排在所屬頁面最後(core 的 model.RegisterFeature),順序要一致
+        .init(key: "automation.facebook", name: "粉絲專頁", parent: "automation", experimental: false, defaultOn: true, required: false,
+              module: ServerModule.facebook, formerlyCore: true),
         .init(key: "help", name: "需要協助", parent: nil, experimental: false, defaultOn: true, required: false),
         .init(key: "channels", name: "對話", parent: nil, experimental: false, defaultOn: true, required: false),
         .init(key: "cabinet", name: "文件櫃", parent: nil, experimental: false, defaultOn: true, required: false),
@@ -496,8 +519,9 @@ enum FeatureFallback {
             if let p = e.parent, let pe = avail.first(where: { $0.key == p }) {
                 enabled = enabled && own(pe)
             } else if enabled {
-                let kids = avail.filter { $0.parent == e.key }
-                if !kids.isEmpty { enabled = kids.contains(where: own) }
+                // 同 core:頁面有登記分頁(含系統層沒開放的)時,至少一個分頁實際開著才顯示
+                let kids = all.filter { $0.parent == e.key }
+                if !kids.isEmpty { enabled = kids.contains { serverHas($0.key) && own($0) } }
             }
             return CoreFeature(key: e.key, name: e.name, parent: e.parent, edition: e.systemDefault ? "stable" : "dev", experimental: e.experimental,
                                experimentalNote: e.experimental ? "目前是範例資料" : nil,

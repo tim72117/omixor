@@ -61,16 +61,14 @@ final class MCPHandler {
         case "ping":
             return result(id: id, [:])
         case "tools/list":
-            // 核心工具用 core server 的定義(只有核心一份,App 沒有自己的實作),App 自己的工具照舊;讀不到 server 時只列 App 自己的工具
+            // App 自己的工具,加上 core server 的核心工具定義(只有核心一份,App 沒有自己的實作;serverTools 只留 coreTools,
+            // 所以不會重名);讀不到 server 時只列 App 自己的工具
             // 外部 MCP 閘道開著時,再加上組織設定裡開著的外部工具(<伺服器>__<工具>,見 MCP/Gateway)
             // 範例資料工具:目前組織對應的功能關了就不列(見 sampleToolFeatures)
             let external = app.isFeatureEnabled("mcpGateway") ? await app.mcpGateway.toolDefinitions(agent: nil) : []
             let local = Self.tools.filter { toolEnabled($0.name) }
-            guard let (_, remote) = await serverTools(), !remote.isEmpty else {
-                return result(id: id, ["tools": local.map(\.definition) + external])
-            }
-            let names = Set(remote.compactMap { $0["name"] as? String })
-            return result(id: id, ["tools": local.filter { !names.contains($0.name) }.map(\.definition) + remote + external])
+            let remote = await serverTools()?.1 ?? []
+            return result(id: id, ["tools": local.map(\.definition) + remote + external])
         case "tools/call":
             guard let raw = params["name"] as? String else {
                 return errorResponse(id: id, code: -32602, message: "Missing tool name")
@@ -147,10 +145,10 @@ final class MCPHandler {
         return !((who as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? false)
     }
 
-    /// 連 server 時也留在 App 處理的工具:App 自己的組織清單(含本機與各伺服器)、版本
-    static let keepLocal: Set<String> = ["orgs", "server"]
     /// 屬於 core 的工具(Issue、角色與任務、文件櫃、組織鏈、頻道、事件、繪圖):一律轉給 core server 的管理端點(遠端 omixor 或本機守護服務),
     /// App 沒有這些工具的 Swift 實作;server 連不上、或工具清單裡沒有時回錯誤。
+    /// 只有這些會列出、轉送:server 的其他工具(選用模組的 fb_*、github*、gcp* 等)不列也不轉,同名的一律由 App 自己的實作處理。
+    /// orgs 不在這裡:App 自己的組織清單含本機與各伺服器。activity_post 也不在:App 自己的實作寫本機動態(讀 server 動態牆的 activity 照轉)
     /// agent_task_delegate 不在這裡:core 的管理端點只開放給角色身分,App 代角色委派用自己的實作(走 REST /agent-tasks/delegate)
     static let coreTools: Set<String> = ["issues", "issue_create", "issue_update", "agents", "agent_context", "agent_tasks",
                                           "agent_task_claim", "agent_task_report", "agent_upsert", "agent_task_create",
@@ -162,12 +160,15 @@ final class MCPHandler {
                                           "incident_declare", "incident_update",
                                           // 繪圖工具(core/tools/wireframe、flowchart 的渲染器)
                                           "wireframe_render", "flowchart_render",
-                                          // 待決定、子項、任務轉移、事件查詢(core/model/tools.go 的 CoreTools,Admin 的;orgs 是 keepLocal)
+                                          // 待決定、子項、任務轉移、事件查詢(core/model/tools.go 的 CoreTools,Admin 的;orgs 由 App 自己處理)
                                           "issue_decisions", "issue_decision_add", "issue_decision_answer", "issue_decision_to_issue",
+                                          "issue_decision_withdraw", "issue_decision_reopen",
                                           "issue_items", "issue_item_add", "issue_item_update", "issue_item_claim",
                                           "issue_item_report", "issue_item_promote", "agent_task_transfer", "incidents",
                                           // Issue 接受與放回(issue_update 旁的 Admin 工具)、資料庫結構檢核(core/model/tools.go 的 CoreTools)
                                           "issue_accept", "schema_check",
+                                          // server 的動態牆(唯讀;core/mcp/tools_activity.go)
+                                          "activity",
                                           // 回報 MCP 使用問題(core/mcp/tools_report.go;存成 mcp-feedback Issue)
                                           "report_problem",
                                           // commit 匯入與 Issue 連結(core/mcp/tools_commits.go)
@@ -243,7 +244,7 @@ final class MCPHandler {
     static var serverToolTTL: TimeInterval = 60
     private var serverToolCache: (key: String, at: Date, defs: [[String: Any]]?)?
 
-    /// core server 管理端點(/mcp/org/<組織>)的工具定義(Issue、角色、文件櫃、組織鏈、頻道);讀不到時回 nil
+    /// core server 管理端點(/mcp/org/<組織>)的工具定義,只留核心工具(coreTools);讀不到時回 nil
     /// (這時核心工具的呼叫回錯誤,見 coreTools)。請求在背景跑,不擋主執行緒
     func serverTools() async -> (IssueRemote, [[String: Any]])? {
         let r = app.startIssues().remote
@@ -254,7 +255,7 @@ final class MCPHandler {
         }
         do {
             let res = try await r.run { try $0.mcp(org: org, method: "tools/list") }
-            let defs = (res["tools"] as? [[String: Any]] ?? []).filter { !Self.keepLocal.contains($0["name"] as? String ?? "") }
+            let defs = (res["tools"] as? [[String: Any]] ?? []).filter { Self.coreTools.contains($0["name"] as? String ?? "") }
             serverToolCache = (key, .now, defs)
             serverToolError = nil
             return (r, defs)
@@ -532,7 +533,7 @@ final class MCPHandler {
                  "trace_id": prop("string", "trace id"),
              ], required: ["service", "level", "message"]),
         Tool(name: "activity_post", title: "Post to the activity feed",
-             description: "Post an entry to the Overview activity feed, attributed to \"MCP client\".",
+             description: "Post an entry to this app's Overview activity feed, attributed to \"MCP client\". The entry stays in the app: it is not written to the server's activity feed that the activity tool reads.",
              properties: [
                  "text": prop("string", "Content"),
                  "section": prop("string", "Page to open when clicked, default overview", enum: cases(AppSection.self)),

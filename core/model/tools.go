@@ -74,10 +74,14 @@ var CoreTools = []CoreTool{
 	{Name: "incidents", Title: "查事件", TitleEN: "Query incidents", Group: "事件", Admin: true, ReadOnly: true},
 	{Name: "incident_declare", Title: "宣告事件", TitleEN: "Declare incident", Group: "事件", Admin: true},
 	{Name: "incident_update", Title: "更新事件", TitleEN: "Update incident", Group: "事件", Admin: true},
+	{Name: "activity", Title: "查動態", TitleEN: "Query activity feed", Group: "動態", Admin: true, ReadOnly: true},
+	{Name: "activity_post", Title: "寫動態", TitleEN: "Post to activity feed", Group: "動態", Admin: true},
 
 	{Name: "issue_decision_add", Title: "提出待決定或需要協助", TitleEN: "Raise decision or help request", Group: "待決定", Admin: true, Agent: true},
 	{Name: "issue_decisions", Title: "查待決定與需要協助", TitleEN: "Query decisions and help requests", Group: "待決定", Admin: true, Agent: true, ReadOnly: true},
 	{Name: "issue_decision_answer", Title: "處理待決定或需要協助", TitleEN: "Resolve decision or help request", Group: "待決定", Admin: true},
+	{Name: "issue_decision_withdraw", Title: "撤回待決定或需要協助", TitleEN: "Withdraw decision or help request", Group: "待決定", Admin: true},
+	{Name: "issue_decision_reopen", Title: "重新開啟待決定或需要協助", TitleEN: "Reopen decision or help request", Group: "待決定", Admin: true},
 	{Name: "issue_decision_to_issue", Title: "由待決定開出問題 Issue", TitleEN: "Open issue from decision", Group: "待決定", Admin: true},
 
 	{Name: "issue_item_add", Title: "新增 Issue 子項", TitleEN: "Add issue item", Group: "子項", Admin: true, Agent: true},
@@ -126,10 +130,12 @@ func CoreToolSet(keep func(CoreTool) bool) map[string]bool {
 var OAuthWriteTools = map[string]bool{
 	"issue_create": true, "issue_update": true, "issue_accept": true, "report_problem": true,
 	"issue_decision_add": true, "issue_decision_answer": true, "issue_decision_to_issue": true,
+	"issue_decision_withdraw": true, "issue_decision_reopen": true,
 	"issue_item_add": true, "issue_item_update": true, "issue_item_report": true, "issue_item_promote": true,
 	"doc_save":       true,
 	"channel_create": true, "channel_post": true,
 	"agent_task_report": true,
+	"activity_post":     true,
 }
 
 // OAuthAdminTools OAuth 組織管理員授權(scope mcp:admin,隱含 mcp:write 與 mcp:read)額外開放的組織結構工具:管理角色、組織鏈、專案與專案成員、

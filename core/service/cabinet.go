@@ -226,6 +226,39 @@ func (s *Service) GetDoc(p *model.Principal, org, id string) (*model.CabinetDoc,
 	return s.presentDoc(d)
 }
 
+// DocTemplateView 顯示一份文件用的範本(只有版面與樣式;整頁 HTML 由介面產生)
+type DocTemplateView struct {
+	DocID string `json:"docId"`
+	HTML  string `json:"html"`
+	CSS   string `json:"css"`
+}
+
+// GetDocTemplate 文件套用的範本;沒有對應的範本回 nil。權限同讀這份文件;範本只從呼叫者讀得到的文件裡找:
+// 文件所在的專案加上未分專案(GetCabinet 的過濾,受限專案與角色的 docAccess 照樣生效)
+func (s *Service) GetDocTemplate(p *model.Principal, org, id string) (*DocTemplateView, error) {
+	d, err := s.GetDoc(p, org, id)
+	if err != nil {
+		return nil, err
+	}
+	places := []string{d.Project}
+	if d.Project != "" {
+		places = append(places, "")
+	}
+	var docs []model.CabinetDoc
+	for _, project := range places {
+		c, err := s.GetCabinet(p, org, project)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, c.Docs...)
+	}
+	t, ok := model.DocTemplateFor(*d, docs)
+	if !ok {
+		return nil, nil
+	}
+	return &DocTemplateView{DocID: t.DocID, HTML: t.HTML, CSS: t.CSS}, nil
+}
+
 // docPlace 錯誤訊息用的位置:未分專案是「區塊 › 頁籤」,專案的前面加「專案名稱 › 」
 func (s *Service) docPlace(org, project string, l model.Layout, section, tab string) string {
 	loc := l.Location(section, tab)

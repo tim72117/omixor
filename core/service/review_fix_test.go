@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"omixor-core/ldapauth/ldaptest"
 	"omixor-core/model"
 	"omixor-core/service"
 	"omixor-core/store"
@@ -162,7 +163,7 @@ func TestAgentWithoutActorIsExplicitError(t *testing.T) {
 // 絕不會建出 email 是 omixor-console 的使用者
 func TestLDAPMailWithoutAtIsIgnored(t *testing.T) {
 	svc, dir, st := ldapEnv(t)
-	dir.users["evil"] = fakeEntry{pw: "pw-e", name: "Evil", mail: "omixor-console"}
+	dir.Users["evil"] = ldaptest.Entry{PW: "pw-e", Name: "Evil", Mail: "omixor-console"}
 	if _, err := svc.LoginWithLDAP("evil", "pw-e", "", "1.1.1.1"); service.Code(err) != 403 {
 		t.Fatalf("mail 沒有 @ 又沒有網域:不能建立:%v", err)
 	}
@@ -176,7 +177,7 @@ func TestLDAPMailWithoutAtIsIgnored(t *testing.T) {
 	}
 	for k, m := range []string{"tim", "ops-web", "mcp", "a@", "@b", "a@b@c"} {
 		name := "bad" + string(rune('a'+k))
-		dir.users[name] = fakeEntry{pw: "p", name: "X", mail: m}
+		dir.Users[name] = ldaptest.Entry{PW: "p", Name: "X", Mail: m}
 		r, err := svc.LoginWithLDAP(name, "p", "", "1.1.1.1")
 		if err != nil || r.User.Email != name+"@corp.test" {
 			t.Fatalf("mail %q:%+v %v", m, r, err)

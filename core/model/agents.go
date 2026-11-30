@@ -9,7 +9,7 @@ import (
 )
 
 // 虛擬角色與任務:omixor 不自己跑 AI,任務排在這裡,由使用者的 Claude 以角色身分領取、回報。
-// JSON 欄位同 omixor-web(console/internal/core/agents.go),兩邊的資料格式一致。
+// JSON 欄位沿用舊 console(omixor-web,已移除)的格式,舊資料可以直接匯入。
 
 // AgentPrefix 角色的署名前綴:Issue 與留言的作者是 "agent:<角色 id>"
 const AgentPrefix = "agent:"
@@ -190,12 +190,14 @@ type AgentTask struct {
 	Links          []string        `json:"links"`
 	LockedUntil    *Time           `json:"lockedUntil,omitempty"` // 領取租約的到期時間(進行中才有);鎖定期間不能被別人領取
 	Notes          []AgentTaskNote `json:"notes"`
-	Priority       string          `json:"priority"`
-	Result         string          `json:"result"`
-	RoutineID      *string         `json:"routineId,omitempty"`
-	Status         string          `json:"status"`
-	Title          string          `json:"title"`
-	UpdatedAt      Time            `json:"updatedAt"`
+	// Origin 依呼叫者算出的來源(task_origin.go);只在要求時給
+	Origin    *TaskOrigin `json:"origin,omitempty"`
+	Priority  string      `json:"priority"`
+	Result    string      `json:"result"`
+	RoutineID *string     `json:"routineId,omitempty"`
+	Status    string      `json:"status"`
+	Title     string      `json:"title"`
+	UpdatedAt Time        `json:"updatedAt"`
 }
 
 // Number T-12 → 12(格式不對是 0)
@@ -252,6 +254,9 @@ type AgentCredential struct {
 	Hash      []byte `json:"-"` // SHA-256(secret)
 	IssuedAt  Time   `json:"issuedAt"`
 	ExpiresAt Time   `json:"expiresAt"`
+	// OwnerOnly、Allow 讀取限制(ContentRestriction;擁有者 = 任務的領取者)
+	OwnerOnly bool     `json:"ownerOnly,omitempty"`
+	Allow     []string `json:"allow,omitempty"`
 }
 
 // AgentGrant 領取任務當下回給呼叫端的憑證(Secret 明文只有這一次看得到)
@@ -271,4 +276,6 @@ type AgentIdentity struct {
 	Org     string
 	AgentID string
 	TaskID  string
+	// Restrict 非 nil:這組憑證讀不到別人寫的內文(能碰檔案的自動執行;service/restricted.go)
+	Restrict *ContentRestriction
 }

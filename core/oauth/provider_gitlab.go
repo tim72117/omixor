@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"net/http"
+	"omixor-core/cookie"
 	"strings"
 
 	"omixor-core/service"
@@ -36,8 +37,8 @@ func (p *GitLabProvider) Present() Presentation {
 func (p *GitLabProvider) Callback() http.Handler { return http.HandlerFunc(p.callback) }
 
 func (p *GitLabProvider) cookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: gitlabCookie, Value: value, Path: "/oauth", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: strings.HasPrefix(p.Public, "https://")}
+	return cookie.New(gitlabCookie, value, "/oauth", maxAge,
+		cookie.Opts{SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(p.Public, "https://")})
 }
 
 // Start 授權請求與 CSRF 已經驗證過

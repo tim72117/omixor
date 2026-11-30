@@ -31,6 +31,8 @@ type pgConn interface {
 type PG struct {
 	pool pgConn
 	root *pgxpool.Pool // 連線池本身(Close 用;批次裡的 PG 是 nil)
+
+	modules *moduleRegistry // 目前編譯進程式的模組代號(schema_module_migrations.go;批次裡的 PG 是 nil)
 }
 
 // txConn 批次裡的交易:BeginTx 在交易裡只能開 savepoint(隔離等級沿用批次的)
@@ -60,7 +62,7 @@ func (p *PG) Batch(fn func(tx *PG) error) error {
 
 // newPG 用連線池組出 *PG(NewPG、NewPGFromPool、AttachMigratedPG 共用這一處;PG 日後加欄位只改這裡)
 func newPG(pool *pgxpool.Pool) *PG {
-	return &PG{pool: pool, root: pool}
+	return &PG{pool: pool, root: pool, modules: &moduleRegistry{}}
 }
 
 // NewPG 連資料庫並建表(全新資料庫建出最終結構;已有的資料庫套用還沒做的結構異動步驟,見 bootstrapSchema)

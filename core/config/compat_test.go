@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// 與舊版行為相容的測試:資料庫連線兩種形式、旗標與安全閘門語意、OMIXOR_AUTH 寬鬆、LDAP 逾時上限、載入範圍。
+// 與舊版行為相容的測試:資料庫連線兩種形式、旗標與安全閘門語意、Soft 選項寬鬆、LDAP 逾時上限、載入範圍。
 
 func TestDatabaseURLBothForms(t *testing.T) {
 	ok := []string{
@@ -94,13 +94,13 @@ func TestConfigNeverPrintsDSNSecrets(t *testing.T) {
 }
 
 func TestValuePrintHidesRaw(t *testing.T) {
-	c := LoadFrom(mapEnv(map[string]string{"OMIXOR_SECRET_KEY": "key-secret-456", "OMIXOR_WEB_PORT": "5191"}))
+	c := LoadFrom(mapEnv(map[string]string{"OMIXOR_SECRET_KEY": "key-secret-456", "OMIXOR_MCP_URL": "http://x/mcp"}))
 	for _, o := range []string{fmt.Sprintf("%v", *c), fmt.Sprintf("%+v", *c), fmt.Sprintf("%#v", *c), fmt.Sprintf("%d", *c)} {
 		if strings.Contains(o, "key-secret-456") || strings.Contains(o, "raw") {
 			t.Errorf("以值印出洩漏或列出內部欄位:%s", o)
 		}
 	}
-	if !strings.Contains(fmt.Sprintf("%v", *c), "OMIXOR_WEB_PORT=5191") {
+	if !strings.Contains(fmt.Sprintf("%v", *c), "OMIXOR_MCP_URL=http://x/mcp") {
 		t.Error("非機密要照印")
 	}
 }
@@ -120,7 +120,7 @@ func TestRedactJSONAndShortSecrets(t *testing.T) {
 		t.Error("String 洩漏")
 	}
 	// 短機密:整字才換
-	c = LoadFrom(mapEnv(map[string]string{"OMIXOR_API_TOKEN": "ab", "OMIXOR_SECRET_KEY": "z"}))
+	c = LoadFrom(mapEnv(map[string]string{"OMIXOR_LOCAL_TOKEN": "ab", "OMIXOR_SECRET_KEY": "z"}))
 	if got := c.Redact("bad ab token; ab, label cab z zebra z"); got != "bad *** token; ***, label cab *** zebra ***" {
 		t.Errorf("短機密整字遮蔽不對:%s", got)
 	}
@@ -130,55 +130,52 @@ func TestRedactJSONAndShortSecrets(t *testing.T) {
 	}
 }
 
-func TestNoBrowserIsPresenceFlag(t *testing.T) {
+// 型別的語意(目前沒有正式設定用旗標與閘門,用臨時定義測;型別保留給模組登記的設定)
+func TestFlagAndGateKinds(t *testing.T) {
+	flag, gate := &Var{Name: "X_FLAG", Kind: Flag}, &Var{Name: "X_GATE", Kind: Gate}
+	for _, v := range []*Var{flag, gate} {
+		byName[v.Name] = v // 臨時登記(Config 只認已定義的設定)
+		defer delete(byName, v.Name)
+	}
 	for _, in := range []string{"1", "0", "false", "no", "banana", "true"} {
-		c := LoadFrom(mapEnv(map[string]string{"OMIXOR_NO_BROWSER": in}))
-		if !c.Bool(NoBrowser) {
-			t.Errorf("OMIXOR_NO_BROWSER=%s 應該算「不開瀏覽器」(有設就不開)", in)
-		}
-		if err := c.Validate(Web); err != nil {
-			t.Errorf("OMIXOR_NO_BROWSER=%s 不該驗證失敗:%v", in, err)
+		if !(&Config{raw: map[string]string{flag.Name: in}}).Bool(flag) || flag.check(in) != nil {
+			t.Errorf("旗標 %q:有設就算開、不驗證失敗", in)
 		}
 	}
-	if LoadFrom(mapEnv(nil)).Bool(NoBrowser) {
-		t.Error("沒設要開瀏覽器")
+	for in, want := range map[string]bool{"1": true, "true": false, "yes": false, "on": false, "0": false, " 1": false, "11": false} {
+		if got := (&Config{raw: map[string]string{gate.Name: in}}).Bool(gate); got != want || gate.check(in) != nil {
+			t.Errorf("閘門 %q → %v,要是 %v", in, got, want)
+		}
 	}
-	if !LoadFrom(mapEnv(map[string]string{"OPS_NO_BROWSER": "1"})).Bool(NoBrowser) {
-		t.Error("舊名稱")
+	if (&Config{raw: map[string]string{}}).Bool(flag) {
+		t.Error("沒設要是關")
 	}
 }
 
-func TestLocalOnlyPublishOnlyExactOne(t *testing.T) {
-	for in, want := range map[string]bool{"1": true, "true": false, "yes": false, "on": false, "0": false, " 1": false, "11": false, "": false} {
-		c := LoadFrom(mapEnv(map[string]string{"OMIXOR_WEB_LOCAL_ONLY_PUBLISH": in}))
-		if got := c.Bool(WebLocalOnlyPublish); got != want {
-			t.Errorf("OMIXOR_WEB_LOCAL_ONLY_PUBLISH=%q → %v,要是 %v", in, got, want)
-		}
-		if err := c.Validate(Web); err != nil {
-			t.Errorf("%q 不該驗證失敗:%v", in, err)
-		}
-	}
-	if !LoadFrom(mapEnv(map[string]string{"OPS_WEB_LOCAL_ONLY_PUBLISH": "1"})).Bool(WebLocalOnlyPublish) {
-		t.Error("舊名稱")
-	}
-}
-
-func TestAuthLenient(t *testing.T) {
-	for in, want := range map[string]string{"off": "off", "OFF": "off", "Off": "off", " off ": "off", "on": "on", "ON": "on", "x": "x"} {
-		c := LoadFrom(mapEnv(map[string]string{"OMIXOR_AUTH": in}))
-		if err := c.Validate(Web); err != nil {
-			t.Errorf("OMIXOR_AUTH=%q 不該失敗:%v", in, err)
-		}
-		if got := c.Str(Auth); got != want {
-			t.Errorf("OMIXOR_AUTH=%q → %q,要是 %q", in, got, want)
-		}
-	}
-	c := LoadFrom(mapEnv(map[string]string{"OMIXOR_AUTH": "ON"}))
-	if w := c.softWarnings(Web); len(w) != 1 || !strings.Contains(w[0], "OMIXOR_AUTH") {
+// Soft 的選項:認不得的值只警告、不讓啟動失敗
+func TestSoftEnumOnlyWarns(t *testing.T) {
+	v := &Var{Name: "X_SOFT", Kind: Enum, Soft: true, Choices: []string{"off"}, Programs: progs(Server)}
+	byName[v.Name] = v
+	all := All
+	All = append(append([]*Var{}, all...), v)
+	defer func() { delete(byName, v.Name); All = all }()
+	c := &Config{raw: map[string]string{v.Name: "ON"}}
+	if w := c.softWarnings(Server); len(w) != 1 || !strings.Contains(w[0], v.Name) || c.Str(v) != "on" {
 		t.Errorf("認不得的值要警告:%v", w)
 	}
-	if w := LoadFrom(mapEnv(map[string]string{"OMIXOR_AUTH": "OFF"})).softWarnings(Web); len(w) != 0 {
-		t.Errorf("OFF 不該警告:%v", w)
+	if w := (&Config{raw: map[string]string{v.Name: " OFF "}}).softWarnings(Server); len(w) != 0 {
+		t.Errorf("off 不該警告:%v", w)
+	}
+}
+
+// 舊 console 的設定還設著:omixor-mcp 啟動時提醒
+func TestRemovedVarsWarn(t *testing.T) {
+	env := mapEnv(map[string]string{"OMIXOR_WEB_PORT": "6000"})
+	if w := removedWarnings(MCP, env); len(w) != 1 || !strings.Contains(w[0], "OMIXOR_MCP_URL") {
+		t.Errorf("%v", w)
+	}
+	if w := removedWarnings(Server, env); len(w) != 0 {
+		t.Errorf("其他程式不提醒:%v", w)
 	}
 }
 
@@ -198,8 +195,8 @@ func TestLDAPTimeoutRange(t *testing.T) {
 
 func TestLoadReadsAllButValidatesProgram(t *testing.T) {
 	// 本程式(local)沒用到的設定:不驗證(壞值不擋啟動),但取得到真實的值,不是靜默的預設值
-	c := LoadFrom(mapEnv(map[string]string{"OMIXOR_MCP_URL": "http://x/mcp", "OMIXOR_NO_TIMERS": "1", "PORT": "x"}))
-	if c.Str(MCPURL) != "http://x/mcp" || !c.Bool(NoTimers) {
+	c := LoadFrom(mapEnv(map[string]string{"OMIXOR_MCP_URL": "http://x/mcp", "OMIXOR_LDAP_START_TLS": "1", "PORT": "x"}))
+	if c.Str(MCPURL) != "http://x/mcp" || !c.Bool(LDAPStartTLS) {
 		t.Fatal("LoadFrom 要讀全部設定")
 	}
 	if err := c.Validate(Local); err != nil {

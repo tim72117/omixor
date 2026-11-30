@@ -5,6 +5,7 @@ import (
 
 	"omixor-core/model"
 	"omixor-core/module"
+	"omixor-core/moduledb"
 )
 
 // moduleRoutes 選用模組(core/module)的路由:這次編譯有註冊的模組才有,沒編進來的模組路由不存在(404)。
@@ -15,8 +16,14 @@ func (a *API) moduleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/modules", a.authedOrAgent(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		reply(w, module.Infos(), nil)
 	}))
+	// 資料庫存取:store 是 PG 才有(沒有的 store,例如測試用的記憶體 store,DB 是 nil,模組要自行處理)
+	var db moduledb.DB
+	if m, ok := a.Svc.Store.(interface{ ModuleDB() moduledb.DB }); ok {
+		db = m.ModuleDB()
+	}
 	kit := module.API{
 		Svc:           a.Svc,
+		DB:            db,
 		Authed:        func(h module.Handler) http.HandlerFunc { return a.authed(handler(h)) },
 		AuthedOrAgent: func(h module.Handler) http.HandlerFunc { return a.authedOrAgent(handler(h)) },
 		Reply:         reply,

@@ -103,8 +103,8 @@ func (p *PG) CreateToken(t model.Token) error {
 		e := t.ExpiresAt.Time
 		exp = &e
 	}
-	_, err := p.pool.Exec(c, `insert into omixor_tokens (id, token_hash, user_id, device, created_at, expires_at) values ($1,$2,$3,$4,$5,$6)`,
-		t.ID, t.Hash, t.UserID, t.Device, t.CreatedAt.Time, exp)
+	_, err := p.pool.Exec(c, `insert into omixor_tokens (id, token_hash, user_id, device, created_at, expires_at, web) values ($1,$2,$3,$4,$5,$6,$7)`,
+		t.ID, t.Hash, t.UserID, t.Device, t.CreatedAt.Time, exp, t.Web)
 	return err
 }
 
@@ -117,11 +117,11 @@ func (p *PG) TokenByHash(h []byte, now time.Time) (*model.Token, *model.User, er
 	var u model.User
 	var uCreated time.Time
 	var uLast *time.Time
-	err := p.pool.QueryRow(c, `select t.id, t.user_id, t.device, t.created_at, t.last_used_at, t.expires_at,
+	err := p.pool.QueryRow(c, `select t.id, t.user_id, t.device, t.web, t.created_at, t.last_used_at, t.expires_at,
   u.id, coalesce(u.evoleap_id,''), u.email, u.name, u.role, u.disabled, u.created_at, u.last_login_at, coalesce(u.actor_id,'')
 from omixor_tokens t join omixor_users u on u.id = t.user_id
 where t.token_hash = $1 and t.revoked_at is null and (t.expires_at is null or t.expires_at > $2)`, h, now).
-		Scan(&t.ID, &t.UserID, &t.Device, &tCreated, &tUsed, &tExp,
+		Scan(&t.ID, &t.UserID, &t.Device, &t.Web, &tCreated, &tUsed, &tExp,
 			&u.ID, &u.EvoleapID, &u.Email, &u.Name, &u.Role, &u.Disabled, &uCreated, &uLast, &u.ActorID)
 	if err != nil {
 		return nil, nil, notFound(err)
@@ -159,10 +159,24 @@ func (p *PG) RevokeTokensByDevicePrefix(prefix string, at time.Time) (int, error
 	return int(tag.RowsAffected()), nil
 }
 
+// RevokeUserTokens 見 Store
+func (p *PG) RevokeUserTokens(userID string, at time.Time) (int, error) {
+	if userID == "" {
+		return 0, nil
+	}
+	c, cancel := ctx()
+	defer cancel()
+	tag, err := p.pool.Exec(c, `update omixor_tokens set revoked_at = $2 where user_id = $1 and revoked_at is null`, userID, at)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (p *PG) ListTokens(now time.Time) ([]model.Token, error) {
 	c, cancel := ctx()
 	defer cancel()
-	rows, err := p.pool.Query(c, `select t.id, t.user_id, u.email, t.device, t.created_at, t.last_used_at, t.expires_at, t.token_hash
+	rows, err := p.pool.Query(c, `select t.id, t.user_id, u.email, t.device, t.created_at, t.last_used_at, t.expires_at, t.token_hash, t.web
 from omixor_tokens t join omixor_users u on u.id = t.user_id
 where t.revoked_at is null and (t.expires_at is null or t.expires_at > $1) order by t.created_at desc`, now)
 	if err != nil {
@@ -174,7 +188,7 @@ where t.revoked_at is null and (t.expires_at is null or t.expires_at > $1) order
 		var t model.Token
 		var created time.Time
 		var used, exp *time.Time
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Email, &t.Device, &created, &used, &exp, &t.Hash); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Email, &t.Device, &created, &used, &exp, &t.Hash, &t.Web); err != nil {
 			return nil, err
 		}
 		t.CreatedAt, t.LastUsedAt, t.ExpiresAt = model.Time{Time: created.UTC()}, tp(used), tp(exp)
@@ -184,6 +198,11 @@ where t.revoked_at is null and (t.expires_at is null or t.expires_at > $1) order
 }
 
 func (p *PG) AddAudit(e model.AuditEntry) error {
+	_, err := p.InsertAudit(e)
+	return err
+}
+
+func (p *PG) InsertAudit(e model.AuditEntry) (int64, error) {
 	c, cancel := ctx()
 	defer cancel()
 	var detail any
@@ -191,9 +210,10 @@ func (p *PG) AddAudit(e model.AuditEntry) error {
 		b, _ := json.Marshal(e.Detail)
 		detail = string(b)
 	}
-	_, err := p.pool.Exec(c, `insert into omixor_audit (at, actor, email, source, action, org, detail) values ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
-		e.At.Time, IDOrNil(e.Actor), e.Email, e.Source, e.Action, e.Org, detail)
-	return fkErr(err)
+	var id int64
+	err := p.pool.QueryRow(c, `insert into omixor_audit (at, actor, email, source, action, org, detail) values ($1,$2,$3,$4,$5,$6,$7::jsonb) returning id`,
+		e.At.Time, IDOrNil(e.Actor), e.Email, e.Source, e.Action, e.Org, detail).Scan(&id)
+	return id, fkErr(err)
 }
 
 func (p *PG) ListAudit(limit int) ([]model.AuditEntry, error) {

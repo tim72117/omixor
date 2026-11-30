@@ -50,7 +50,7 @@ type schemaStep struct {
 	SQL     string // 冪等、向後相容的 DDL;可以有多個語句,在同一個交易裡執行
 }
 
-// schemaSteps 依版本遞增排列。步驟 2 是 commits(ISS-69),步驟 3 是 Issue 表改名,步驟 4 保留既有組織的功能開關
+// schemaSteps 依版本遞增排列。步驟 2 是 commits(ISS-69),步驟 3 是 Issue 表改名,步驟 4 保留既有組織的功能開關,步驟 5 新增組織憑證表,步驟 6 放寬憑證 kind,步驟 7 新增模組遷移記錄表,步驟 8 是索引,步驟 9 是 runner 回報,步驟 10 是網頁設定的 LDAP,步驟 11 是 runner 角色設定,步驟 12 是 runner 日誌上傳開關的狀態,步驟 13 是瀏覽器 session 的標記,步驟 14 是內容來源紀錄,步驟 15 是 runner 回報的等擁有者開始清單,步驟 16 是開始指令的內容雜湊與角色憑證的讀取限制
 var schemaSteps = []schemaStep{
 	// 2:commits(ISS-69)。新增三張表、索引與外鍵,SQL 和全新安裝共用(schema_commits.go)
 	{Version: 2, Name: "commits", SQL: commitsStepSQL},
@@ -58,6 +58,30 @@ var schemaSteps = []schemaStep{
 	{Version: 3, Name: "rename_issues_tables", SQL: renameIssuesSQL},
 	// 4:旁白發佈、網站訪客改成預設關,既有組織補寫「開」(不改結構;schema_keep_features.go)
 	{Version: 4, Name: "keep_voice_visitors_for_existing_orgs", SQL: keepVoiceVisitorsSQL},
+	// 5:組織的整合憑證表 omixor_org_secrets(只新增表;schema_org_secrets.go,和全新安裝同一段 SQL)
+	{Version: 5, Name: "org_secrets", SQL: orgSecretsSchemaSQL},
+	// 6:憑證 kind 從固定三種放寬成格式檢查(kind 由整合模組自己定義;只換檢查約束,schema_org_secrets.go)
+	{Version: 6, Name: "org_secrets_open_kinds", SQL: orgSecretsOpenKindsSQL},
+	// 7:模組遷移記錄表 omixor_module_migrations(只新增表;schema_module_migrations.go,和全新安裝同一段 SQL)
+	{Version: 7, Name: "module_migrations_ledger", SQL: moduleMigrationsLedgerSQL},
+	// 8:動態牆與即時更新的索引(只加索引;schema_activity.go)
+	{Version: 8, Name: "activity_indexes", SQL: activityIndexSQL},
+	// 9:omixor-runner 的狀態與執行紀錄(只新增表;schema_runner.go,和全新安裝同一段 SQL)
+	{Version: 9, Name: "runner_reports", SQL: runnerSchemaSQL},
+	// 10:網頁設定的 LDAP 登入設定表 omixor_server_ldap(只新增表;schema_server_ldap.go,和全新安裝同一段 SQL)
+	{Version: 10, Name: "server_ldap", SQL: serverLDAPSchemaSQL},
+	// 11:runner 回報的角色設定與網頁的修改(只加可為 null 的欄位;schema_runner.go,和全新安裝同一段 SQL)
+	{Version: 11, Name: "runner_settings", SQL: runnerSettingsSchemaSQL},
+	// 12:runner 回報的日誌上傳開關狀態(只加有常數預設值的欄位;schema_runner.go,和全新安裝同一段 SQL)
+	{Version: 12, Name: "runner_logs_off", SQL: runnerLogsOffSchemaSQL},
+	// 13:token 加 web 欄位(瀏覽器 session 只認它),並撤銷升級前裝置名稱以 web: 開頭的 token(schema_web_sessions.go)
+	{Version: 13, Name: "web_session_flag", SQL: webSessionFlagSQL},
+	// 14:任務與 Issue 的來源紀錄表 omixor_content_origins(只新增表;schema_content_origin.go,和全新安裝同一段 SQL)
+	{Version: 14, Name: "content_origins", SQL: contentOriginSchemaSQL},
+	// 15:runner 回報的「等擁有者開始」清單(只加可為 null 的欄位;schema_content_origin.go,和全新安裝同一段 SQL)
+	{Version: 15, Name: "runner_held", SQL: runnerHeldSchemaSQL},
+	// 16:網頁開始指令的內容雜湊、角色憑證的讀取限制(只加欄位;schema_content_origin.go,和全新安裝同一段 SQL)
+	{Version: 16, Name: "run_confirm", SQL: runConfirmSchemaSQL},
 }
 
 // knownSchemaVersion 程式已知的最大版本 = max(baseline, 步驟版本)

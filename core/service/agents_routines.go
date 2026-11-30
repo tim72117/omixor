@@ -72,6 +72,7 @@ func (s *Service) RunDueRoutines(now time.Time) ([]model.AgentTask, error) {
 					firstErr = err
 					continue
 				}
+				s.recordTaskOrigin(o.ID, *nt, model.SystemActorRoutine)
 				tasks = append([]model.AgentTask{*nt}, tasks...)
 				created = append(created, *nt)
 			}
@@ -121,6 +122,7 @@ func (s *Service) RunRoutine(p *model.Principal, org, agentID, routineID, by str
 		if err != nil {
 			return nil, err
 		}
+		s.recordTaskOrigin(org, *nt, s.originWriter(p, org))
 		s.Audit(p, "agent.routine.run", org, map[string]any{"task": nt.ID, "agent": g.ID, "routine": r.ID})
 		return s.presentTask(nt)
 	}

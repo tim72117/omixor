@@ -137,13 +137,7 @@ func (s *Service) ClaimPairCode(code, device, ip string) (*LoginResult, error) {
 		}
 		return nil, err
 	}
-	device = strings.TrimSpace(device)
-	if device == "" {
-		device = "手機"
-	}
-	if r := []rune(device); len(r) > 80 {
-		device = string(r[:80])
-	}
+	device = clientDevice(device, "手機")
 	mnow := s.mt()
 	raw := RandID(TokenPrefix, 32)
 	t := model.Token{ID: RandID("t_", 9), UserID: u.ID, Device: device, CreatedAt: mnow, Hash: HashToken(raw)}

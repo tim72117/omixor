@@ -8,6 +8,7 @@ import (
 
 	"omixor-core/model"
 	"omixor-core/service"
+	"omixor-core/testutil"
 )
 
 // commits 的 repo key(保留平台前綴)與濫用限制(ISS-69 審查後續):連結上限、每使用者每小時頻率限制。
@@ -28,7 +29,7 @@ func TestCommitRepoKeepsProviderAndResolves(t *testing.T) {
 		t.Fatalf("github 與 gitlab 的同名 repo 不能合併:%+v %v", q, err)
 	}
 	for _, c := range q.Commits {
-		if c.Repo == "github:acme/app" && c.URL != "https://github.com/acme/app/commit/"+sha40('a') {
+		if c.Repo == "github:acme/app" && c.URL != "https://github.com/acme/app/commit/"+testutil.Sha40('a') {
 			t.Fatalf("網址不含前綴:%q", c.URL)
 		}
 		if c.Repo == "gitlab:acme/app" && c.URL != "" {
@@ -45,9 +46,9 @@ func TestCommitRepoKeepsProviderAndResolves(t *testing.T) {
 	if !strings.Contains(err.Error(), "github:acme/app") || !strings.Contains(err.Error(), "gitlab:acme/app") {
 		t.Fatal(err)
 	}
-	_, err = e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "acme/app", SHA: sha40('a')})
+	_, err = e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "acme/app", SHA: testutil.Sha40('a')})
 	cWantCode(t, err, 400, "連結的歧義")
-	cWantCode(t, e.svc.UnlinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: sha40('a')}), 400, "取消連結的歧義")
+	cWantCode(t, e.svc.UnlinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: testutil.Sha40('a')}), 400, "取消連結的歧義")
 	_, err = e.svc.GetRepoSync(e.boss, "o1", "acme/app")
 	cWantCode(t, err, 400, "同步位置的歧義")
 	// 之後有沒前綴的 repo:精確的沒前綴 key 優先
@@ -57,20 +58,20 @@ func TestCommitRepoKeepsProviderAndResolves(t *testing.T) {
 	}
 	// 只有一個平台:沒前綴對到它;手動連結用它(不會另建沒前綴的 repo)
 	repoReport(t, e, "github:solo/lib", 'c', "solo")
-	v, err := e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "solo/lib", SHA: sha40('c')})
+	v, err := e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "solo/lib", SHA: testutil.Sha40('c')})
 	if err != nil || v.Repo != "github:solo/lib" || v.Subject != "solo" {
 		t.Fatalf("%+v %v", v, err)
 	}
-	if sy, err := e.svc.GetRepoSync(e.boss, "o1", "solo/lib"); err != nil || sy.Repo != "github:solo/lib" || sy.LastSHA != sha40('c') {
+	if sy, err := e.svc.GetRepoSync(e.boss, "o1", "solo/lib"); err != nil || sy.Repo != "github:solo/lib" || sy.LastSHA != testutil.Sha40('c') {
 		t.Fatalf("%+v %v", sy, err)
 	}
 	// 完全沒有的 repo:沒前綴的新 key;帶 github: 的裸參照推導網址
-	v, err = e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "new/repo", SHA: sha40('e')})
+	v, err = e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "new/repo", SHA: testutil.Sha40('e')})
 	if err != nil || v.Repo != "new/repo" {
 		t.Fatalf("%+v %v", v, err)
 	}
-	v, err = e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "github:Fresh/Repo", SHA: sha40('f')})
-	if err != nil || v.Repo != "github:fresh/repo" || v.URL != "https://github.com/fresh/repo/commit/"+sha40('f') {
+	v, err = e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "github:Fresh/Repo", SHA: testutil.Sha40('f')})
+	if err != nil || v.Repo != "github:fresh/repo" || v.URL != "https://github.com/fresh/repo/commit/"+testutil.Sha40('f') {
 		t.Fatalf("%+v %v", v, err)
 	}
 	// 只有前綴、空字串:400
@@ -217,9 +218,9 @@ func TestCommitLinkRateLimitCombined(t *testing.T) {
 	for i := 0; i < model.CommitLinkMaxPerHour; i++ { // 連結與取消連結合計(取消不存在的連結回 404,但仍算一次)
 		var err error
 		if i%2 == 0 {
-			_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')})
+			_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')})
 		} else {
-			err = e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "a/b", SHA: sha40('b')})
+			err = e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "a/b", SHA: testutil.Sha40('b')})
 			cWantCode(t, err, 404, "不存在的連結")
 			err = nil
 		}
@@ -227,18 +228,18 @@ func TestCommitLinkRateLimitCombined(t *testing.T) {
 			t.Fatalf("第 %d 次:%v", i, err)
 		}
 	}
-	_, err := e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')})
+	_, err := e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')})
 	cWantCode(t, err, 429, "link 超過")
-	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "a/b", SHA: sha40('a')}), 429, "unlink 超過")
+	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "a/b", SHA: testutil.Sha40('a')}), 429, "unlink 超過")
 	// 回報有自己的額度;別的使用者不受影響;一小時後恢復
 	if _, err := e.svc.ReportCommits(e.alice, "o1", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{ci('c', "x")}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')}); err != nil {
+	if _, err := e.svc.LinkIssueCommit(e.boss, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(time.Hour)
-	if _, err := e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')}); err != nil {
+	if _, err := e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')}); err != nil {
 		t.Fatal(err)
 	}
 }

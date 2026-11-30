@@ -1,0 +1,25 @@
+{
+  "name": "omixor-web-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "test": "tsc -p contract && node --experimental-strip-types --test contract/contract.test.ts contract/docPage.test.ts contract/auth.test.ts contract/viewStore.test.ts contract/issueAccept.test.ts contract/decisions.test.ts contract/needsHelp.test.ts contract/autoTextarea.test.ts contract/runLog.test.ts contract/startConfirm.test.ts contract/runnerSettings.test.ts contract/intInput.test.ts contract/navRoute.test.ts contract/navStore.test.ts contract/serverAdapter.test.ts contract/serverCredentials.test.ts contract/serverConnect.test.ts contract/serverAgents.test.ts contract/serverRunners.test.ts contract/serverSettings.test.ts contract/serverOrgs.test.ts contract/serverAdmin.test.ts contract/ldapSettings.test.ts contract/safeHref.test.ts contract/diagramMissing.test.ts contract/pluginRegistry.test.ts contract/officePlugin.test.ts contract/modulesGcp.test.ts contract/modulesJira.test.ts contract/modulesFacebook.test.ts contract/modulesVisitors.test.ts contract/modulesVoice.test.ts contract/format.test.ts contract/modelTables.test.ts contract/featuresPages.test.ts contract/samplesIsolation.test.ts contract/liveUpdates.test.ts contract/systemModules.test.ts contract/cabinetView.test.ts contract/usedNames.test.ts contract/appCredentialError.test.ts"
+  },
+  "dependencies": {
+    "lucide-react": "^0.460.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.15.4"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.23",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.5.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

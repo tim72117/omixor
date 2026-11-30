@@ -3,6 +3,7 @@ package oauth
 import (
 	"errors"
 	"net/http"
+	"omixor-core/cookie"
 	"strings"
 
 	"omixor-core/service"
@@ -37,8 +38,8 @@ func (p *EvoleapProvider) Present() Presentation {
 func (p *EvoleapProvider) Callback() http.Handler { return http.HandlerFunc(p.callback) }
 
 func (p *EvoleapProvider) cookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: evoCookie, Value: value, Path: "/oauth", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: strings.HasPrefix(p.Public, "https://")}
+	return cookie.New(evoCookie, value, "/oauth", maxAge, cookie.Opts{SameSite: http.SameSiteLaxMode,
+		Secure: strings.HasPrefix(p.Public, "https://")})
 }
 
 // Start 授權請求與 CSRF 已經驗證過:開始 evoleap 登入,回傳綁定瀏覽器的 cookie 與 evoleap 核准頁網址。連不到 evoleap 時 CSRF 已用掉,重新顯示同意畫面(可改用配對碼)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"omixor-core/model"
+	"omixor-core/testutil"
 )
 
 // actorFx 舊值樣態的固定資料:使用者 a@x、tim@example.com、本機使用者 tim;組織 o 的角色 dev(現役)、old(已刪、退役)
@@ -58,7 +59,7 @@ func TestResolveLegacyHashCollision(t *testing.T) {
 	// 模擬另一個原值 other 先佔用了同一個 8 碼雜湊的 actor
 	pgExec(t, fx.p, `insert into omixor_actors (id, kind, name, handle) values ($1, 'system', 'other', $2)`, short, strings.TrimPrefix(short, "sys_"))
 	pgExec(t, fx.p, `insert into omixor_actor_aliases (alias, actor_id) values ('local:other', $1)`, short)
-	buf := captureLog(t)
+	buf := testutil.CaptureLog(t)
 	got, err := fx.p.ResolveLegacy("o", raw)
 	chk(t, err)
 	if got == short || !strings.HasPrefix(got, "sys_legacy_") || len(got) != len("sys_legacy_")+16 {
@@ -133,7 +134,7 @@ func TestUserActorCaseDuplicateDeterministic(t *testing.T) {
 	// 較晚建立的帳號先插入(避免剛好靠插入順序過關)
 	pgExec(t, fx.p, `insert into omixor_users (id, email, name, role, created_at, actor_id) values ('u_dup2','dup@x.com','n','admin','2024-02-01',$1)`, a2)
 	pgExec(t, fx.p, `insert into omixor_users (id, email, name, role, created_at, actor_id) values ('u_dup1','DUP@x.com','n','admin','2024-01-01',$1)`, a1)
-	buf := captureLog(t)
+	buf := testutil.CaptureLog(t)
 	for i := 0; i < 3; i++ {
 		lk := fx.p.newLegacyLookup(bg())
 		got, err := lk.UserActor("dup@x.com")

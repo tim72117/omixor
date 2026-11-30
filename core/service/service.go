@@ -9,9 +9,7 @@
 package service
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -22,11 +20,14 @@ import (
 	"time"
 
 	"omixor-core/errmask"
+	"omixor-core/ldapauth"
 	"omixor-core/model"
+	"omixor-core/rnd"
+	"omixor-core/secretbox"
 	"omixor-core/store"
 )
 
-const TokenPrefix = "omx_"
+const TokenPrefix = model.UserTokenPrefix
 
 // Error 帶 HTTP 狀態碼的錯誤(api 照它回應;omixor-web 內建模式照訊息顯示)
 type Error struct {
@@ -80,6 +81,11 @@ func (s *Service) oauthStore() store.OAuthStore {
 
 type Service struct {
 	Store store.Store
+	// DeleteOrgGuard 宿主對刪組織的限制與收尾(nil = 沒有):可以不呼叫 del 直接拒絕,del 成功之後清自己的紀錄
+	DeleteOrgGuard func(org string, del func() error) error
+	// HostUserEmail 宿主固定建立、移除不掉的使用者(omixor-local 的本機使用者;空 = 沒有)。
+	// 只影響目錄登入對不上他時給的說明(見 identity.go)
+	HostUserEmail string
 	// OAuth OAuth 授權資料的存放(client、授權碼、token、CSRF、登入交易);nil = 用 Store(雲端的預設)。
 	// 宿主要把 OAuth 資料放在別處時才設(見 oauthStore)
 	OAuth   store.OAuthStore
@@ -105,8 +111,17 @@ type Service struct {
 	LDAPFailWindow  time.Duration
 	ldapFails       LoginFailures                               // 每個帳號輸錯的次數(有上限,見 ldap_failures.go)
 	ldapSource      atomic.Pointer[func() (LDAPSettings, bool)] // 宿主的目錄設定(見 oauth_ldap.go)
+	// NewLDAPDirectory 網頁設定的 LDAP 怎麼建目錄(nil = ldapauth.New;測試換假目錄)
+	NewLDAPDirectory func(ldapauth.Config) (Directory, error)
+	ldapManage       ldapManagement            // 網頁能不能看、改 LDAP 設定(啟動時寫,見 ldap_settings.go)
+	ldapLive         atomic.Pointer[ldapState] // 網頁設定目前生效的值;nil = 用上面的 LDAP* 欄位
+	ldapSaveMu       sync.Mutex                // 網頁儲存 LDAP 設定一次一個
+	reauthFails      LoginFailures             // 敏感設定前重新確認密碼的失敗次數(每個使用者,見 reauth.go)
 	// GitLab 自建 GitLab 的 OAuth2 登入(nil = 沒有啟用,見 gitlab.go)
 	GitLab *GitLabLogin
+	// Secrets 加密組織整合憑證用的箱子(core/secretbox 的 v2;選用模組 core/modules/integrations 用)。
+	// nil = 沒設 OMIXOR_SECRET_KEY:不能存憑證(503),不退回明文
+	Secrets secretbox.Box
 	// AgentCredTTL 角色憑證有效時間(0 = 2 小時)
 	AgentCredTTL time.Duration
 	agents       agentState
@@ -138,6 +153,7 @@ type Service struct {
 	commitQuota                  quotaWindow // commits 回報與連結的每使用者每小時配額(見 commits.go)
 	logins                       loginLimits // 配對、LDAP、evoleap、GitLab 各自的限額(見 ratelimit.go)
 	webTx                        webLoginTxs // 進行中的網頁版 evoleap 登入(見 web_evoleap.go)
+	webChecked                   webRechecks // LDAP 網頁 session 上次向目錄確認的時間(見 web_recheck.go)
 }
 
 func (s *Service) now() time.Time {
@@ -150,14 +166,14 @@ func (s *Service) now() time.Time {
 func (s *Service) mt() model.Time { return model.Time{Time: s.now().Truncate(time.Second)} }
 
 func RandID(prefix string, n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return prefix + base64.RawURLEncoding.EncodeToString(b)
+	s, _ := rnd.URLSafe(n)
+	return prefix + s
 }
 
 func HashToken(tok string) []byte { h := sha256.Sum256([]byte(tok)); return h[:] }
 
-func (s *Service) Audit(p *model.Principal, action, org string, detail map[string]any) {
+// auditEntry 呼叫者做了 action 的一筆稽核紀錄
+func (s *Service) auditEntry(p *model.Principal, action, org string, detail map[string]any) model.AuditEntry {
 	e := model.AuditEntry{At: s.mt(), Action: action, Org: org, Detail: detail}
 	if p != nil {
 		e.Actor = s.whoActor(p)
@@ -166,6 +182,11 @@ func (s *Service) Audit(p *model.Principal, action, org string, detail map[strin
 		}
 		e.Source = p.Via
 	}
+	return e
+}
+
+func (s *Service) Audit(p *model.Principal, action, org string, detail map[string]any) {
+	e := s.auditEntry(p, action, org, detail)
 	// 稽核比什麼都重要:actor 對不上(不該發生)時,不帶 actor 再寫一次,不要整筆丟掉
 	if err := s.Store.AddAudit(e); errors.Is(err, store.ErrBadRef) {
 		e.Actor = ""
@@ -187,7 +208,7 @@ func (s *Service) ListUsers(p *model.Principal) ([]model.User, error) {
 	return s.Store.ListUsers()
 }
 
-// SaveUser 以 email 新增或修改使用者(伺服器管理員)
+// SaveUser 以 email 新增或修改使用者(伺服器管理員)。停用(或從停用改回啟用)時撤銷這個人全部的登入(user_logins.go)
 func (s *Service) SaveUser(p *model.Principal, email string, role *string, disabled *bool) (*model.User, error) {
 	if err := needServerAdmin(p); err != nil {
 		return nil, err
@@ -206,6 +227,7 @@ func (s *Service) SaveUser(p *model.Principal, email string, role *string, disab
 	} else if err != nil {
 		return nil, err
 	}
+	wasDisabled := u.Disabled
 	if role != nil {
 		u.Role = *role
 	}
@@ -215,8 +237,18 @@ func (s *Service) SaveUser(p *model.Principal, email string, role *string, disab
 	if u.ID == p.User.ID && (u.Role != "admin" || u.Disabled) {
 		return nil, fail(400, "不能把自己降級或停用")
 	}
+	if wasDisabled && !u.Disabled { // 先撤銷再啟用:撤銷失敗就維持停用
+		if err := s.revokeUserLogins(p, u); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.saveUser(u); err != nil {
 		return nil, err
+	}
+	if u.Disabled { // 先停用再撤銷:撤銷失敗時舊的登入也已經不能用,重試會再撤銷
+		if err := s.revokeUserLogins(p, u); err != nil {
+			return nil, err
+		}
 	}
 	action := "user.update"
 	if created {
@@ -329,7 +361,9 @@ func (s *Service) CreateOrg(p *model.Principal, id, name string) (*model.Org, er
 	return s.CreateOrgWith(p, model.Org{ID: id, Name: name})
 }
 
-// CreateOrgWith 建立組織,含圖示、顏色、備註(伺服器管理員)
+// CreateOrgWith 建立組織,含圖示、顏色、備註(伺服器管理員)。
+// 從瀏覽器(p.Browser)建立時,建立者同時成為新組織的管理員成員:瀏覽器裡伺服器管理員當一般成員(沒有跨組織權限),
+// 不加的話建好的組織他自己看不到、也管不了。CLI、token 的建立行為不變(伺服器管理員本來就能用所有組織)
 func (s *Service) CreateOrgWith(p *model.Principal, in model.Org) (*model.Org, error) {
 	if err := needServerAdmin(p); err != nil {
 		return nil, err
@@ -347,15 +381,31 @@ func (s *Service) CreateOrgWith(p *model.Principal, in model.Org) (*model.Org, e
 	if err := s.Store.CreateOrg(o); err != nil {
 		return nil, fail(409, "%v", err)
 	}
+	if p.Browser && p.User.ID != "" {
+		m := model.Member{Org: id, UserID: p.User.ID, Email: p.User.Email, Name: p.User.Name, Role: "admin", AddedAt: s.mt()}
+		if err := s.Store.SaveMember(m); err != nil {
+			return nil, err
+		}
+	}
 	s.Audit(p, "org.create", id, map[string]any{"name": name})
 	o.MyRole = "admin"
 	return &o, nil
 }
 
-// UpdateOrg 更新組織的名稱、圖示、顏色、備註(伺服器管理員;id 不能改)
+// UpdateOrg 更新組織的名稱、圖示、顏色、備註(該組織的管理員或伺服器管理員;id 不能改)。
+// 組織管理員只能改這四個外觀欄位:body 帶了和現有值不同的建立時間(結構欄位)就拒絕;其他欄位(id、MyRole)不會寫入
 func (s *Service) UpdateOrg(p *model.Principal, o model.Org) error {
-	if err := needServerAdmin(p); err != nil {
+	if err := s.needOrgAdmin(p, o.ID); err != nil {
 		return err
+	}
+	if !p.ServerAdmin() {
+		cur, err := s.Store.GetOrg(o.ID)
+		if err != nil {
+			return fail(404, "找不到組織 %s", o.ID)
+		}
+		if !o.CreatedAt.IsZero() && !o.CreatedAt.Time.Truncate(time.Second).Equal(cur.CreatedAt.Time.Truncate(time.Second)) {
+			return fail(400, "組織管理員只能改名稱、圖示、顏色、備註")
+		}
 	}
 	o.Name = strings.TrimSpace(o.Name)
 	if o.Name == "" {
@@ -369,12 +419,37 @@ func (s *Service) UpdateOrg(p *model.Principal, o model.Org) error {
 	return nil
 }
 
-// DeleteOrg 刪除組織,連成員與 Issue 一起刪掉(伺服器管理員;不能復原)
+// OrgDeleteHook 刪組織時要跟著做的事(例如向平台撤銷組織的授權)。刪除之前呼叫(組織的資料都還在,要用的先讀出來),
+// 回傳的 done 在刪除之後呼叫一次;deleted = false 是沒刪成,只收尾、不做任何對外的事
+type OrgDeleteHook func(s *Service, p *model.Principal, org string) (done func(deleted bool))
+
+var orgDeleteHooks []OrgDeleteHook
+
+// OnOrgDelete 登記 OrgDeleteHook(只能在 init 呼叫;core 的套件用,避免 service 反過來 import 它們)
+func OnOrgDelete(h OrgDeleteHook) { orgDeleteHooks = append(orgDeleteHooks, h) }
+
+// DeleteOrg 刪除組織,連成員與 Issue 一起刪掉(伺服器管理員;不能復原)。每個入口(REST、CLI、本機端點)都經過這裡,
+// 宿主的限制(DeleteOrgGuard)與 OrgDeleteHook 因此一致
 func (s *Service) DeleteOrg(p *model.Principal, id string) error {
 	if err := needServerAdmin(p); err != nil {
 		return err
 	}
-	if err := s.Store.DeleteOrg(id); err != nil {
+	if s.DeleteOrgGuard != nil {
+		return s.DeleteOrgGuard(id, func() error { return s.deleteOrg(p, id) })
+	}
+	return s.deleteOrg(p, id)
+}
+
+func (s *Service) deleteOrg(p *model.Principal, id string) error {
+	done := make([]func(bool), 0, len(orgDeleteHooks))
+	for _, h := range orgDeleteHooks {
+		done = append(done, h(s, p, id))
+	}
+	err := s.Store.DeleteOrg(id)
+	for _, f := range done {
+		f(err == nil)
+	}
+	if err != nil {
 		return fail(404, "找不到組織 %s", id)
 	}
 	s.Audit(p, "org.delete", id, nil)

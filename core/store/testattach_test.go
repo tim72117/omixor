@@ -48,9 +48,9 @@ func TestAttachMigratedPGRejectsUnmigrated(t *testing.T) {
 	}
 }
 
-// 正式程式(core、console、server 的非測試、非 core/storetest 檔)不得呼叫 AttachMigratedPG:它繞過 NewPG 的建表、遷移與背景驗證
+// 正式程式(core、server 的非測試、非 core/storetest 檔)不得呼叫 AttachMigratedPG:它繞過 NewPG 的建表、遷移與背景驗證
 func TestNoProductionCallsAttachMigratedPG(t *testing.T) {
-	roots := []string{"../../core", "../../console", "../../server"}
+	roots := []string{"../../core", "../../server"}
 	fset := token.NewFileSet()
 	scanned := 0
 	for _, root := range roots {

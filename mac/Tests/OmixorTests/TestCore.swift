@@ -44,6 +44,9 @@ enum TestCore {
     /// 測試編好的 omixor-local 執行檔(LocalCoreTests 用來自己啟動)
     static func binary() throws -> URL { try built.get() }
 
+    /// 預設執行檔編進的模組(server/cmd/omixor-local/modules.go;順序同 GET /api/modules:依 id)
+    static let allModules = ["facebook", "integrations", "jira", "office", "visitors", "voice"]
+
     /// 守護服務自己的預設組織(OMIXOR_LOCAL_ORG):不是 default,這樣 default 才能在每個測試前刪掉重建
     static let baseOrg = "test-base"
 

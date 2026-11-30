@@ -163,10 +163,19 @@ var authzProbes = map[string]func(e *authzEnv, p *model.Principal) error{
 	"user.save": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.SaveUser(p, "new@x.com", nil, nil))
 	},
-	"token.list":           func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListTokens(p)) },
-	"token.revoke":         func(e *authzEnv, p *model.Principal) error { return e.svc.RevokeToken(p, "t_none") },
-	"schema.check":         func(e *authzEnv, p *model.Principal) error { return ign(e.svc.SchemaCheck(p)) },
-	"audit.list":           func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListAudit(p, 10)) },
+	"token.list":              func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListTokens(p)) },
+	"token.revoke":            func(e *authzEnv, p *model.Principal) error { return e.svc.RevokeToken(p, "t_none") },
+	"schema.check":            func(e *authzEnv, p *model.Principal) error { return ign(e.svc.SchemaCheck(p)) },
+	"audit.list":              func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListAudit(p, 10)) },
+	"auth.status":             func(e *authzEnv, p *model.Principal) error { return ign(e.svc.AuthStatus(p)) },
+	"auth.ldap.test":          func(e *authzEnv, p *model.Principal) error { return ign(e.svc.TestLDAPConnection(p)) },
+	"auth.ldap.settings.read": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.LDAPAdminSettings(p)) },
+	"auth.ldap.settings.save": func(e *authzEnv, p *model.Principal) error {
+		return ign(e.svc.SaveLDAPSettings(p, service.LDAPSettingsInput{}, "1.1.1.1"))
+	},
+	"auth.ldap.settings.test": func(e *authzEnv, p *model.Principal) error {
+		return ign(e.svc.TestLDAPSettings(p, service.LDAPSettingsInput{}, "1.1.1.1"))
+	},
 	"server.features.read": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.GetServerFeatures(p)) },
 	"server.features.save": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.SaveServerFeatures(p, service.SystemSettingsInput{Features: map[string]bool{}}))
@@ -179,6 +188,7 @@ var authzProbes = map[string]func(e *authzEnv, p *model.Principal) error{
 	"actor.list": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.ListOrgActors(p, "o1", service.ActorListFilter{}))
 	},
+	"diagram.render":  func(e *authzEnv, p *model.Principal) error { return e.svc.CheckDiagramRender(p, "o1") },
 	"attachment.save": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.SaveAttachment(p, "o1", []byte("x"))) },
 	"attachment.get": func(e *authzEnv, p *model.Principal) error {
 		_, _, err := e.svc.GetAttachment(p, "o1", "att_none")
@@ -203,6 +213,9 @@ var authzProbes = map[string]func(e *authzEnv, p *model.Principal) error{
 	"issue.purge":      func(e *authzEnv, p *model.Principal) error { return e.svc.PurgeIssue(p, "o1", e.issue) },
 	"issue.export":     func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ExportIssues(p, "o1")) },
 	"issue.import":     func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ImportIssues(p, "o1", nil)) },
+	"issue.import.external": func(e *authzEnv, p *model.Principal) error {
+		return ign(e.svc.ImportExternalIssues(p, "o1", nil, service.ExternalImportOptions{}))
+	},
 
 	"agent.read": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.GetAgent(p, "o1", "pm")) },
 	"agent.save": func(e *authzEnv, p *model.Principal) error {
@@ -218,7 +231,8 @@ var authzProbes = map[string]func(e *authzEnv, p *model.Principal) error{
 	"agent.task.transfer": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.TransferAgentTasks(p, "o1", service.AgentTransferInput{From: "cto", To: "pm"}))
 	},
-	"agent.task.read": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.GetAgentTask(p, "o1", e.other)) },
+	"agent.task.read":    func(e *authzEnv, p *model.Principal) error { return ign(e.svc.GetAgentTask(p, "o1", e.other)) },
+	"agent.task.preview": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.PreviewTask(p, "o1", e.other)) },
 	"agent.task.create": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.AssignTask(p, "o1", service.TaskInput{AgentID: "pm", Title: "派工"}))
 	},
@@ -236,6 +250,36 @@ var authzProbes = map[string]func(e *authzEnv, p *model.Principal) error{
 	"agent.task.cancel":  func(e *authzEnv, p *model.Principal) error { return ign(e.svc.CancelTask(p, "o1", e.other)) },
 	"agent.task.requeue": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.RequeueTask(p, "o1", e.other)) },
 	"agent.task.reply":   func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ReplyTask(p, "o1", e.other, "答覆")) },
+	"runner.sync": func(e *authzEnv, p *model.Principal) error {
+		return ign(e.svc.SyncRunner(p, "o1", "probe-runner-"+p.User.ID, service.RunnerSyncInput{}))
+	},
+	"runner.read": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListRunners(p, "o1")) },
+	// 別人(boss)的 runner;指令只收瀏覽器身分
+	"runner.command": func(e *authzEnv, p *model.Principal) error {
+		if _, err := e.svc.SyncRunner(e.boss, "o1", "probe-runner-boss", service.RunnerSyncInput{}); err != nil {
+			return err
+		}
+		q := *p
+		q.Browser = true
+		return e.svc.CommandRunner(&q, "o1", "probe-runner-boss", model.RunnerCommand{Action: model.RunnerPause})
+	},
+	// 別人(boss)的 runner;讀寫設定只收瀏覽器身分
+	"runner.settings.read": func(e *authzEnv, p *model.Principal) error {
+		if _, err := e.svc.SyncRunner(e.boss, "o1", "probe-runner-boss", service.RunnerSyncInput{}); err != nil {
+			return err
+		}
+		q := *p
+		q.Browser = true
+		return ign(e.svc.GetRunnerSettings(&q, "o1", "probe-runner-boss"))
+	},
+	"runner.settings.write": func(e *authzEnv, p *model.Principal) error {
+		if _, err := e.svc.SyncRunner(e.boss, "o1", "probe-runner-boss", service.RunnerSyncInput{}); err != nil {
+			return err
+		}
+		q := *p
+		q.Browser = true
+		return e.svc.ChangeRunnerSetting(&q, "o1", "probe-runner-boss", model.RunnerSettingInput{AgentID: "dev"})
+	},
 	"agent.task.delegate": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.DelegateTask(p, "o1", service.DelegateInput{To: "pm", Title: "委派"}))
 	},
@@ -319,7 +363,14 @@ var authzProbes = map[string]func(e *authzEnv, p *model.Principal) error{
 	},
 	"channel.inbox": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ChannelInbox(p, "o1", "pm")) },
 
-	"incident.read": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListIncidents(p, "o1")) },
+	"activity.read": func(e *authzEnv, p *model.Principal) error {
+		return ign(e.svc.ListActivity(p, "o1", model.ActivityQuery{}))
+	},
+	"activity.post": func(e *authzEnv, p *model.Principal) error {
+		return ign(e.svc.PostActivity(p, "o1", model.ActivityInput{Text: "hi"}))
+	},
+	"activity.changes": func(e *authzEnv, p *model.Principal) error { return ign(e.svc.OrgChangeStamp(p, "o1")) },
+	"incident.read":    func(e *authzEnv, p *model.Principal) error { return ign(e.svc.ListIncidents(p, "o1")) },
 	"incident.declare": func(e *authzEnv, p *model.Principal) error {
 		return ign(e.svc.DeclareIncident(p, "o1", service.IncidentInput{Title: "新事件", Sev: 3}))
 	},

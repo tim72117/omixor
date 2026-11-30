@@ -95,8 +95,8 @@ func ActorFromAuthor(author string) model.IncidentActor {
 		return model.AIActor(model.MCPActorID)
 	case a == "system":
 		return model.SystemActor()
-	case strings.HasPrefix(a, "agent:") && len(a) > len("agent:"):
-		return model.AIActor(strings.TrimPrefix(a, "agent:"))
+	case strings.HasPrefix(a, model.AgentPrefix) && len(a) > len(model.AgentPrefix):
+		return model.AIActor(strings.TrimPrefix(a, model.AgentPrefix))
 	case strings.HasPrefix(a, "user:") && len(a) > len("user:"):
 		return model.PersonActor(strings.TrimPrefix(a, "user:"))
 	}
@@ -136,11 +136,11 @@ func (s *Service) eventFrom(p *model.Principal, org, caller string, in IncidentE
 	if in.Date != nil && !in.Date.IsZero() {
 		at = model.Time{Time: in.Date.UTC().Truncate(1e9)}
 	}
-	return model.IncidentEvent{ID: uuid(), Date: at, ActorID: who, Kind: in.Kind, Text: text}, nil
+	return model.IncidentEvent{ID: model.NewUUID(), Date: at, ActorID: who, Kind: in.Kind, Text: text}, nil
 }
 
 func (s *Service) newEvent(who, kind, text string) model.IncidentEvent {
-	return model.IncidentEvent{ID: uuid(), Date: s.mt(), ActorID: who, Kind: kind, Text: text}
+	return model.IncidentEvent{ID: model.NewUUID(), Date: s.mt(), ActorID: who, Kind: kind, Text: text}
 }
 
 func checkSev(sev int) error {
@@ -171,7 +171,7 @@ func (s *Service) ListIncidents(p *model.Principal, org string) ([]model.Inciden
 	if err != nil {
 		return nil, err
 	}
-	return s.presentIncidents(list)
+	return s.presentIncidents(restrictIncidents(p, list))
 }
 
 func (s *Service) GetIncident(p *model.Principal, org, id string) (*model.Incident, error) {
@@ -182,7 +182,7 @@ func (s *Service) GetIncident(p *model.Principal, org, id string) (*model.Incide
 	if err != nil {
 		return nil, err
 	}
-	return s.presentIncident(i)
+	return s.presentIncident(&restrictIncidents(p, []model.Incident{*i})[0])
 }
 
 // DeclareIncident 宣告事件
@@ -254,6 +254,7 @@ func (s *Service) DeclareIncident(p *model.Principal, org string, in IncidentInp
 	if err != nil {
 		return nil, err
 	}
+	s.startOrigin(org, originIncident, saved.ID, incidentSeal(saved), s.originWriter(p, org))
 	s.Audit(p, "incident.declare", org, map[string]any{"id": saved.ID, "sev": saved.Sev})
 	return s.presentIncident(&saved)
 }
@@ -370,8 +371,13 @@ func (s *Service) UpdateIncident(p *model.Principal, org, id string, in Incident
 	if err := s.Store.UpdateIncident(org, n); err != nil {
 		return nil, err
 	}
-	s.Audit(p, "incident.update", org, map[string]any{"id": n.ID})
-	return s.presentIncident(&n)
+	s.extendOrigin(org, originIncident, n.ID, incidentSeal(*cur), incidentSeal(n), s.originWriter(p, org))
+	detail := map[string]any{"id": n.ID}
+	if in.Status != nil {
+		detail["status"] = n.Status // 動態牆顯示改成哪個狀態
+	}
+	s.Audit(p, "incident.update", org, detail)
+	return s.presentIncident(&restrictIncidents(p, []model.Incident{n})[0])
 }
 
 // ImportIncidents 第一次搬資料用(組織管理員):保留 id、時間與時間軸;這個組織已經有事件就拒絕(409)
@@ -411,7 +417,7 @@ func (s *Service) ImportIncidents(p *model.Principal, org string, list []model.I
 		}
 		for k, e := range i.Timeline {
 			if strings.TrimSpace(e.ID) == "" {
-				i.Timeline[k].ID = uuid()
+				i.Timeline[k].ID = model.NewUUID()
 			}
 			if !model.OneOf(e.Kind, model.IncidentEventKinds) {
 				i.Timeline[k].Kind = "note"

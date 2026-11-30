@@ -1,6 +1,6 @@
 import Foundation
 
-// GitLab(公司自架)的設定,同 web 的 gitlab/gitlabSettings.tsx 與 console/internal/core/gitlab.go 的設定部分:
+// GitLab(公司自架)的設定,同 web 的 gitlab/gitlabSettings.tsx:
 //   - 組織的設定(存在 core,成員讀、組織管理員改):GitLab 主機網址、追蹤的專案。讀寫走 IntegrationRemote.swift 的
 //     /api/orgs/<組織>/integrations/gitlab,用目前連線的 core server(IssueServerConfig.current)
 //   - 這台的設定(不進 core):「GitLab」連線(Connections/,id 固定 gitlab),網址跟著組織的主機網址;

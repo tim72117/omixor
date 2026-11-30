@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// 守門:core、console、server 的非測試 Go 檔,除了白名單,不能直接碰環境變數,也不能直接 import omixor-core/env(一律經 core/config)。
+// 守門:core、server 的非測試 Go 檔,除了白名單,不能直接碰環境變數,也不能直接 import omixor-core/env(一律經 core/config)。
 // 檢查的是「任何對下列函式的引用」(呼叫、`f := os.Getenv` 這種函式值、當參數傳 os.Getenv 都算),另外 dot import os / syscall 也不行:
 //
 //	os:      Getenv LookupEnv Environ ExpandEnv Expand Setenv Unsetenv Clearenv
@@ -20,23 +20,21 @@ import (
 //
 // 白名單(相對 repo 根目錄):
 //   - core/config/、core/env/  設定載入本身與新舊名稱相容的底層(整個目錄)
-//   - core/storetest/testdb/testdb.go、console/internal/core/coretest/coretest.go  測試輔助,讀 OMIXOR_TEST_* 測試用變數(整個檔)
+//   - core/storetest/testdb/testdb.go  測試輔助,讀 OMIXOR_TEST_* 測試用變數(整個檔)
 //   - guardAllowUses:其他檔案只放行「這個檔案做這件事」,同檔其他種類的用法仍然違規
 //
 // 讀系統變數 PATH、SHELL(字串常數)的 Getenv / LookupEnv 放行,它們不屬於 omixor 設定。
 var guardAllowFiles = map[string]bool{
-	"core/storetest/testdb/testdb.go":            true,
-	"console/internal/core/coretest/coretest.go": true,
+	"core/storetest/testdb/testdb.go": true,
 }
 
 var guardAllowDirs = []string{"core/config/", "core/env/"}
 
 // guardAllowUses 檔案 → 放行的行為(例如 "os.Environ")。要加新的先問自己:能不能改走 core/config
 var guardAllowUses = map[string][]string{
-	"core/claude/claude.go":                {"os.Environ"},  // 啟動 claude 子程序時繼承目前環境再附加變數
-	"console/internal/core/voice_shell.go": {"os.Environ"},  // 語音 shell 子程序的環境
-	"server/local_run.go":                  {"os.Unsetenv"}, // OMIXOR_LOCAL_TOKEN 讀完立刻從環境移除(子程序不繼承)
-	"server/embeddedpg.go":                 {"os.Setenv"},   // PGCTLTIMEOUT:pg_ctl 認的環境變數,函式庫只吃行程環境
+	"core/claude/claude.go": {"os.Environ"},  // 啟動 claude 子程序時繼承目前環境再附加變數
+	"server/local_run.go":   {"os.Unsetenv"}, // OMIXOR_LOCAL_TOKEN 讀完立刻從環境移除(子程序不繼承)
+	"server/embeddedpg.go":  {"os.Setenv"},   // PGCTLTIMEOUT:pg_ctl 認的環境變數,函式庫只吃行程環境
 }
 
 var guardSystemVars = map[string]bool{"PATH": true, "SHELL": true}
@@ -125,7 +123,7 @@ func TestNoDirectEnvReads(t *testing.T) {
 	}
 	var bad []string
 	fset := token.NewFileSet()
-	for _, top := range []string{"core", "console", "server"} {
+	for _, top := range []string{"core", "server"} {
 		_ = filepath.WalkDir(filepath.Join(root, top), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil

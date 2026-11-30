@@ -247,3 +247,17 @@ func TestCleanMail(t *testing.T) {
 		}
 	}
 }
+
+// 限制群組時,群組篩選沒有 %s 會讓所有人通過:設定要被拒絕
+func TestGroupFilterMustNameUser(t *testing.T) {
+	c := Config{URL: "ldaps://dir.example.test", UserDNTemplate: "uid=%s,dc=x", RequiredGroup: "cn=ops,dc=x", GroupFilter: "(objectClass=group)"}
+	if _, err := New(c); err == nil {
+		t.Fatal("沒綁使用者的群組篩選要拒絕")
+	}
+	for _, ok := range []string{"(member=%s)", ""} {
+		c.GroupFilter = ok
+		if _, err := New(c); err != nil {
+			t.Fatalf("%q:%v", ok, err)
+		}
+	}
+}

@@ -1,8 +1,6 @@
 package oauth
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"omixor-core/model"
+	"omixor-core/pkce"
 	"omixor-core/service"
 	"omixor-core/storetest"
 )
@@ -100,9 +99,8 @@ func (e *providerEnv) serve(h http.Handler, method, path, body string) *httptest
 }
 
 func (e *providerEnv) authForm(csrf string, extra url.Values) url.Values {
-	sum := sha256.Sum256([]byte(pVerifier))
 	f := url.Values{"csrf": {csrf}, "client_id": {e.cid}, "redirect_uri": {pCallback}, "response_type": {"code"},
-		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}, "state": {"st-1"},
+		"code_challenge": {pkce.Challenge(pVerifier)}, "code_challenge_method": {"S256"}, "state": {"st-1"},
 		"resource": {pPublic + "/mcp"}, "scope": {"mcp:read"}}
 	for k, v := range extra {
 		f[k] = v

@@ -1,0 +1,29 @@
+/* 旁白發佈(plugin voice)自己的樣式(原本在 sections/pipelines/pipelines.module.css 的「旁白發佈」那一段)。
+   和全域 class(.row、.mono、.caption、.btn…)疊在同一個元素、又設定同一個屬性時,用重複的 class 提高權重(.x.x)。 */
+.selectable { user-select: text; }
+.bold { font-weight: 600; }
+.noShrink { flex: none; }
+.err { color: var(--red); }
+.baseline { display: flex; align-items: baseline; }
+.gap16 { gap: 16px; }
+.pad12 { padding: 12px; }
+.emptyBox { min-height: 160px; display: flex; }
+.setup { padding: 24px; max-width: 760px; }
+.formGrid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
+
+.jobId { font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--fs-sm); }
+/* .row 也設了 display */
+.summaryRow.summaryRow { display: inline-flex; color: var(--fg); }
+.files { padding: 4px 0 4px 16px; }
+.clips { padding: 4px 0 4px 16px; }
+.clipLen { width: 56px; text-align: right; }
+.audio { height: 28px; max-width: 320px; }
+.log { gap: 3px; padding-top: 4px; }
+.logPre { margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; user-select: text; }
+
+/* unified diff */
+.diff { margin: 0; padding: 8px; border-radius: var(--r-md); background: color-mix(in srgb, var(--fg) 6%, transparent); font-family: ui-monospace, Menlo, monospace; font-size: var(--fs-sm); overflow-x: auto; max-height: 360px; overflow-y: auto; user-select: text; }
+.diffLine { display: block; white-space: pre; }
+.add { background: color-mix(in srgb, var(--green) 16%, transparent); }
+.del { background: color-mix(in srgb, var(--red) 14%, transparent); }
+.hunk { color: var(--fg2); }

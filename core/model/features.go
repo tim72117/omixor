@@ -18,8 +18,8 @@ package model
 //	         組織的清單不列、組織不能開、相關 API 擋掉;組織存著的舊值保留但不生效
 //	組織層(OrgSystemSettings):組織管理員在系統層開放的功能裡,決定自己組織要用哪些
 //
-// 實際可用 = 系統層開放 && 組織層開 && 頁面規則:頁面關掉時它的分頁全部跟著不顯示;頁面的分頁(系統層有開放的)全部關掉時,
-// 頁面也不顯示;必要功能永遠開(兩層都不能關)。
+// 實際可用 = 系統層開放 && 組織層開 && 頁面規則:頁面關掉時它的分頁全部跟著不顯示;頁面有登記分頁、但分頁(含系統層沒開放的)全部關掉時,
+// 頁面也不顯示(只有核心時 pipelines、monitoring 沒有穩定分頁,頁面就不出現);必要功能永遠開(兩層都不能關)。
 // 兩層都只存「有改過的」,讀的時候和清單合併,清單新增的功能自動套用預設。
 
 // Feature 一個可以開關的功能
@@ -57,10 +57,11 @@ var Features = []Feature{
 	// (core/modules/integrations),模組編進來時才登記,排在開發進度的分頁最後。原本的 development.github 已退場(見 LegacyFeatureKeys)
 
 	{Key: "pipelines", Name: "CI/CD", Description: "建置、部署與旁白發佈", Default: true},
+	// pipelines.voice(旁白發佈)屬於選用模組 voice(core/modules/voice),模組編進來才登記;monitoring.visitors(網站訪客)屬於 visitors,
+	// automation.facebook(粉絲專頁)屬於 facebook。沒編進來時這些 key 不存在;組織存著的值保留但不生效(見 Own、系統設定的儲存)
 	{Key: "pipelines.runs", Parent: "pipelines", Name: "執行紀錄", Description: "Pipeline 執行、重試與取消", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
 	{Key: "pipelines.deployments", Parent: "pipelines", Name: "部署", Description: "部署進度、核准與回滾", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
 	{Key: "pipelines.environments", Parent: "pipelines", Name: "環境", Description: "各環境的版本", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
-	{Key: "pipelines.voice", Parent: "pipelines", Name: "旁白發佈", Description: "旁白語音批次(試聽後發佈;需另外設定旁白專案與發佈連線)", Default: false},
 
 	{Key: "infrastructure", Name: "伺服器與服務", Description: "服務、主機與 GCP Cloud Run", Default: true},
 	{Key: "infrastructure.services", Parent: "infrastructure", Name: "服務", Description: "服務健康與版本", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
@@ -73,7 +74,6 @@ var Features = []Feature{
 	{Key: "monitoring.dashboards", Parent: "monitoring", Name: "儀表板", Description: "指標圖表", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
 	{Key: "monitoring.logs", Parent: "monitoring", Name: "日誌", Description: "日誌查詢與即時追蹤", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
 	{Key: "monitoring.rules", Parent: "monitoring", Name: "規則", Description: "告警規則", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
-	{Key: "monitoring.visitors", Parent: "monitoring", Name: "網站訪客", Description: "網站的會員與訪客統計(透過連線讀取;需另外設定網站連線)", Default: false},
 
 	{Key: "incidents", Name: "事件", Description: "宣告與處理事件(存在 core)", Default: true},
 	{Key: "incidents.list", Parent: "incidents", Name: "事件", Description: "事件列表、時間軸與檢討", Default: true},
@@ -86,7 +86,6 @@ var Features = []Feature{
 	{Key: "automation.dispatch", Parent: "automation", Name: "派發", Description: "任務派發與領取(存在 core)", Default: true},
 	{Key: "automation.chain", Parent: "automation", Name: "組織鏈", Description: "誰可以派工作給誰(存在 core)", Default: true},
 	{Key: "automation.runner", Parent: "automation", Name: "自動執行", Description: "用這台的 Claude Code 處理派給角色的任務", Default: true},
-	{Key: "automation.facebook", Parent: "automation", Name: "粉絲專頁", Description: "Facebook 粉絲專頁的草稿、發文與成效", Default: true},
 	{Key: "automation.flows", Parent: "automation", Name: "自動化流程", Description: "流程與自主程度", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
 	{Key: "automation.runs", Parent: "automation", Name: "執行紀錄", Description: "流程的執行紀錄", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
 	{Key: "automation.insights", Parent: "automation", Name: "成效", Description: "自動化省下的時間與成效", Edition: EditionDev, Experimental: true, ExperimentalNote: sampleNote},
@@ -301,8 +300,9 @@ func (s OrgSystemSettings) Clone() OrgSystemSettings {
 	return s
 }
 
-// Enabled 實際開不開(畫面照這個顯示):系統層有開放、頁面要自己開著,而且有(系統層開放的)分頁時至少一個分頁開著;
-// 分頁要所屬頁面開著
+// Enabled 實際開不開(畫面照這個顯示):系統層有開放、頁面要自己開著,而且頁面有登記分頁時至少一個分頁實際開著
+// (系統層沒開放的分頁也算「沒開」,所以只有核心、分頁都在外掛時,pipelines、monitoring 這種頁面會是關的,不會出現空頁面);
+// 沒有登記分頁的頁面(頻道、文件櫃等)只看自己的開關;分頁要所屬頁面開著
 func (s OrgSystemSettings) Enabled(srv ServerFeatures, key string) bool {
 	f, ok := FeatureByKey(key)
 	if !ok {
@@ -317,16 +317,17 @@ func (s OrgSystemSettings) Enabled(srv ServerFeatures, key string) bool {
 	if !s.Own(srv, key) {
 		return false
 	}
-	hasChild := false
+	hasTab := false
 	for _, c := range Features {
-		if c.Parent == key && srv.Has(c.Key) {
-			hasChild = true
-			if s.Own(srv, c.Key) {
-				return true
-			}
+		if c.Parent != key {
+			continue
+		}
+		hasTab = true
+		if s.Own(srv, c.Key) { // Own 已含系統層有沒有開放
+			return true
 		}
 	}
-	return !hasChild
+	return !hasTab
 }
 
 // Own 組織層這個功能自己的開關(不管所屬頁面):系統層沒開放的一律關(存著的值保留但不生效);必要的一律開;

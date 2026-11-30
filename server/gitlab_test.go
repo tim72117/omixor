@@ -2,12 +2,9 @@ package server
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,8 +22,10 @@ import (
 	"omixor-core/gitlabauth"
 	"omixor-core/ldapauth"
 	"omixor-core/model"
+	"omixor-core/pkce"
 	"omixor-core/service"
 	"omixor-core/store"
+	"omixor-core/testutil"
 )
 
 // GitLab 登入(HTTP 層端到端;GitLab 是 httptest 假伺服器、LDAP 目錄是假的)
@@ -58,9 +57,8 @@ func newFakeGitLab(t *testing.T) *fakeGitLab {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		g, ok := f.codes[r.PostForm.Get("code")]
-		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 		if !ok || r.PostForm.Get("client_id") != glClientID || r.PostForm.Get("client_secret") != glSecret ||
-			r.PostForm.Get("redirect_uri") != g.redirect || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge {
+			r.PostForm.Get("redirect_uri") != g.redirect || pkce.Challenge(r.PostForm.Get("code_verifier")) != g.challenge {
 			w.WriteHeader(400)
 			return
 		}
@@ -780,10 +778,7 @@ func TestGitLabUnexpectedErrorIsLogged(t *testing.T) {
 	g := newGLConsent(t)
 	txn, c, _ := g.toConfirm("read", glUser(42, "boss", "boss@x"))
 	g.o.svc.OAuth = failCodeStore{g.o.svc.Store}
-	var buf bytes.Buffer
-	old := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(old)
+	buf := testutil.CaptureLog(t)
 	w := g.confirm(txn, "allow", c)
 	back, _ := url.Parse(w.Header().Get("Location"))
 	if w.Code != 303 || back.Query().Get("error") != "server_error" || strings.Contains(back.String(), "disk full") {

@@ -1,58 +1,38 @@
 // Package server 啟動 omixor server(omixor-core 的 HTTP API + 健康檢查),引用 omixor-core 的 api、service、store。cmd/omixor-server 呼叫它。
 //
-// 環境變數:
+// 環境變數:全部在 core/config/vars.go 宣告,說明見 docs/configuration.md(由 vars.go 產生)。
+// 設定不完整或格式不對(整合、LDAP、GitLab)會直接啟動失敗;OMIXOR_UI_DIR 要搭配 OMIXOR_PUBLIC_URL 才掛 /console/ 與瀏覽器登入(webui.go、webauth.go);
+// 沒設 OMIXOR_SECRET_KEY 時整合憑證存不進去(secrets.go;輪替用 omixor-server secrets reseal)。
 //
-//	PORT                           Cloud Run 給的埠(預設 8080)
-//	OMIXOR_ADDR                    監聽位址(預設 :$PORT;本機測試可以設 127.0.0.1:<埠>)
-//	OMIXOR_DATABASE_URL            PostgreSQL 網址(Cloud Run 上來自 Secret Manager 的 OMIXOR_DATABASE_URL;舊名稱 OPS_DATABASE_URL 仍相容)
-//	OMIXOR_ADMIN_BOOTSTRAP_EMAIL   第一位伺服器管理員的 email(使用者表是空的時才用)
-//	OMIXOR_TOKEN_DAYS              token 有效天數(預設 90;0 是不到期)
-//	EVOLEAP_URL                    evoleap 網址(預設 https://evoleap.io)
-//	OMIXOR_AGENT_CRED_HOURS        角色憑證有效小時數(預設 2)
-//	OMIXOR_TRUSTED_PROXY_HOPS      信任的代理層數(取來源 IP 用;0 不看 X-Forwarded-For;預設:有 K_SERVICE(Cloud Run)是 1,否則 0)
-//	OMIXOR_PUBLIC_URL              對外網址(例如 https://omixor.example.com);設了,領取任務時會附上角色端點網址
-//	OMIXOR_SITE_DIR                形象網站的資料夾(映像裡是 /site);設了才提供網站,見 site.go
-//	OMIXOR_UI_DIR                  操作畫面的資料夾(映像裡是 /ui);預設不設 = 不提供。設了(且有 OMIXOR_PUBLIC_URL)才掛 /console/ 與瀏覽器登入,見 webui.go、webauth.go
-//	OMIXOR_LDAP_URL …              LDAP / Active Directory 登入(POST /api/auth/ldap):設了 OMIXOR_LDAP_URL 才啟用,設定不完整會直接啟動失敗。
-//	                               全部變數見 core/ldapauth;另外兩個在這裡:
-//	                               有設 OMIXOR_PUBLIC_URL 時,OAuth 同意畫面(MCP 授權)也提供 LDAP 帳號密碼(core/oauth 的 LDAPProvider)
-//	OMIXOR_LDAP_ADMINS             伺服器管理員的 LDAP 帳號,逗號分隔(小寫比對);第一次通過 LDAP 的其他人自動建成一般使用者
-//	OMIXOR_LDAP_EMAIL_DOMAIN       目錄沒有 mail 屬性時,用「帳號@這個網域」當 email
-//	OMIXOR_LDAP_TRUST_MAIL         true:管理員先用 email 加進名單、還沒登入過的人,會和目錄 mail 相同的 LDAP 帳號對上(預設 false;
-//	                               目錄的 mail 使用者自己改得動時不要開,否則能冒用別人預先加入的身分)
-//	OMIXOR_GITLAB_URL …            自建 GitLab 的 OAuth2 登入(MCP 同意畫面與 CLI):設了 OMIXOR_GITLAB_URL 才啟用,需要 OMIXOR_PUBLIC_URL,
-//	                               設定不完整會直接啟動失敗;全部變數見 gitlab.go 與 core/gitlabauth
+// 路由(只列 server 自己掛的;/api/* 核心 API 的路由見 core/api/api.go):
 //
-// 路由:
-//
-//	/                              形象網站英文首頁(site/index.html;另有 /pricing、/favicon.svg、/og.png、/robots.txt、/sitemap.xml、/llms.txt;
-//	                               文字檔有 gzip;其他找不到的頁面回 site/404.html)
+//	/                              形象網站(OMIXOR_SITE_DIR,見 site.go;找不到的頁面回 site/404.html)
 //	/health                        健康檢查
-//	/api/…                         核心 HTTP API(core/api)
-//	/mcp/agent                     角色端點:Authorization: Bearer <agentId>:<secret>(領取任務時發的憑證),白名單工具(含文件櫃,依角色的 docAccess)
-//	/mcp/worker/{org}              執行者專用 MCP(只有 dispatch_queue/claim/status/release):認證同 /mcp/org/{org}
-//	/mcp                           統一入口 MCP:Authorization: Bearer omx_…(使用者 token,可讀寫);每次工具呼叫用 org 參數指定組織(必填,沒有預設組織),
-//	                               每次驗證呼叫者是該組織成員(即時成員資格)。也收 OAuth 的 access token(omo_…):帳號層級、預設唯讀(resource=<public>/mcp,
-//	                               不綁組織,只開放唯讀工具;使用者在同意畫面明確選讀寫才多開 OAuthWriteTools 協作寫入,且不是伺服器管理員);沒設 OMIXOR_PUBLIC_URL 時沒有 OAuth,omo_ 回 403;
-//	                               metadata 在 /.well-known/oauth-protected-resource/mcp
-//	/mcp/org/{org}                 管理用 MCP(組織 {org} 的 Issue、角色、任務、文件櫃):Authorization: Bearer omx_…(omixor token),權限同該使用者;
-//	                               或 OAuth 的 access token(omo_…,預設唯讀,可選受限寫入,見下面 /oauth;只開放唯讀工具(讀寫另加 OAuthWriteTools),帶 MCP Apps 畫面 ui://omixor/flowchart、ui://omixor/items)
-//	/oauth/…、/.well-known/…       OAuth 2.1 授權伺服器(Claude 自訂 connector 用):/oauth/register、/oauth/authorize、/oauth/token、/oauth/consent.css,
-//	                               metadata 在 /.well-known/oauth-protected-resource/mcp(統一入口)、/.well-known/oauth-protected-resource/mcp/org/{org}、/.well-known/oauth-authorization-server/oauth;
-//	                               要設 OMIXOR_PUBLIC_URL 才掛;使用者在同意畫面按「用 evoleap 登入並允許」(瀏覽器登入,回呼 /oauth/evoleap/callback)或輸入「手機配對」產生的配對碼證明身分(core/oauth、core/service/oauth.go)
+//	/console/                      操作畫面(OMIXOR_UI_DIR 加 OMIXOR_PUBLIC_URL 才有;/console 轉址到 /console/,見 webui.go)
+//	/api/auth/web/…                瀏覽器登入(同上才有):status、evoleap/start、evoleap/callback、logout;cookie 與規則見 webauth.go
+//	/api/web/…                     cookie 認證的 REST(白名單 webRoutes,預設拒絕;寫入要 CSRF 標頭與同源,見 webauth.go)
+//	/mcp/agent                     角色端點:Bearer <agentId>:<secret>(領取任務時發的憑證),白名單工具
+//	/mcp/worker/{org}              執行者專用 MCP(dispatch_queue/claim/status/release)
+//	/mcp                           統一入口 MCP:Bearer omx_…(使用者 token)或 OAuth access token(omo_…,預設唯讀);每次呼叫用 org 參數指定組織
+//	/mcp/org/{org}                 組織管理用 MCP:認證同 /mcp,權限同該使用者
+//	/oauth/…、/.well-known/…       OAuth 2.1 授權伺服器(Claude 自訂 connector 用);要設 OMIXOR_PUBLIC_URL 才掛,見 core/oauth
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"omixor-core/api"
 	"omixor-core/config"
+	"omixor-core/module"
 	"omixor-core/oauth"
 	"omixor-core/service"
 	"omixor-core/store"
@@ -81,7 +61,7 @@ func HandlerWith(svc *service.Service, cfg *config.Config) http.Handler {
 	core.RejectWebBearer = true // 畫面關掉後,之前發的 web session 也不能當 Bearer
 	ui := loadWebUI(cfg)
 	if ui != nil {
-		core.Session = coreSession(ui.sessionName())
+		core.Session = coreSession(ui.sessionName(), newWriteThrottle(), withAudit(svc.Audit), withOrgAdmin(svc.RequireOrgAdmin))
 		ui.mount(mux)
 		ui.mountAuth(mux, svc)
 		mux.Handle("/api/", guardCookieResponses(ui.sessionName(), core.Handler()))
@@ -111,6 +91,12 @@ func HandlerWith(svc *service.Service, cfg *config.Config) http.Handler {
 	return mux
 }
 
+// 發行版本代號,給 module.RejectSingleProcess:雲端伺服器不能掛單行程模組,本機守護服務可以
+const (
+	DistCloud = "cloud"
+	DistLocal = "local"
+)
+
 func Run() {
 	if len(os.Args) > 1 && (os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help") {
 		fmt.Println("omixor-server:omixor 的線上服務(沒有旗標,全部用環境變數設定)")
@@ -120,16 +106,26 @@ func Run() {
 	}
 	// 設定集中載入並驗證一次(型別、必填、互斥;有問題一次列完);之後不再直接讀環境變數
 	cfg := config.MustLoad(config.Server)
+	// 啟動順序:模組設定 → 單行程模組檢查 → 開資料庫 → 模組遷移 → 路由 → 背景工作(見 bootServer)
+	if err := module.ConfigureAll(cfg); err != nil { // 選用模組的維運設定(例如整合模組的 OMIXOR_GCP_PROJECTS);格式不對就不啟動
+		log.Fatal(err)
+	}
+	if err := module.RejectSingleProcess(DistCloud); err != nil { // 宣告只能單行程的模組不能掛在雲端伺服器
+		log.Fatal(err)
+	}
 	st, err := store.NewPG(cfg.Str(config.DatabaseURL))
 	if err != nil {
 		log.Fatalf("PostgreSQL:%v", cfg.Redact(err.Error()))
 	}
-	svc := &service.Service{Store: st, Bootstrap: cfg.Str(config.AdminBootstrapEmail), TTL: time.Duration(cfg.Int(config.TokenDays)) * 24 * time.Hour}
-	oauth.ConfigureService(svc, cfg) // evoleap 與信任的代理層數,console 的 OAuth 連接埠共用同一份
+	if err := module.Migrate(context.Background(), st, log.Printf); err != nil { // 模組的資料庫遷移;失敗不啟動
+		st.Close()
+		log.Fatalf("PostgreSQL:%v", cfg.Redact(err.Error()))
+	}
+	svc := &service.Service{Store: st, Bootstrap: cfg.Str(config.AdminBootstrapEmail)}
 	if h := cfg.Float(config.AgentCredHours); h > 0 {
 		svc.AgentCredTTL = time.Duration(h * float64(time.Hour))
 	}
-	if err := configureLogins(svc, cfg, log.Printf); err != nil { // LDAP、GitLab,最後是 OAuth 啟動自我檢查
+	if err := setupLogins(svc, cfg, log.Printf); err != nil { // evoleap、整合憑證的加密金鑰(沒設只警告)、LDAP、GitLab、OAuth 啟動自我檢查(logins.go)
 		log.Fatal(err)
 	}
 	if err := svc.EnsureOrgsForIssues(); err != nil {
@@ -143,5 +139,41 @@ func Run() {
 	}
 	log.Printf("omixor server 在 %s", addr)
 	hs := &http.Server{Addr: addr, Handler: HandlerWith(svc, cfg), ReadHeaderTimeout: 10 * time.Second}
-	log.Fatal(hs.ListenAndServe())
+	hs.RegisterOnShutdown(api.CloseEventStreams) // 即時更新的連線不會自己結束,關閉時要一起關
+	// 模組背景工作在處理器準備好之後才啟動;收到 SIGTERM(Cloud Run 縮容、部署換版)時先停 HTTP、再停模組、最後關資料庫
+	stopModules := module.Start(context.Background(), svc, st)
+	if err := serveUntilSignal(hs, shutdownSteps{stopModules, st.Close}); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// shutdownSteps 結束時要做的事:模組背景工作一定要在關資料庫之前停(租約佔著連線池的連線,PG.Close 會等它放掉)
+type shutdownSteps struct{ stopModules, closeStore func() }
+
+// run 依序執行:先停模組、再關資料庫
+func (s shutdownSteps) run() {
+	s.stopModules()
+	s.closeStore()
+}
+
+// serveUntilSignal 開始服務,直到 HTTP 出錯或收到 SIGINT / SIGTERM:收到訊號就優雅關閉 HTTP(最多等 10 秒),
+// 然後依 shutdownSteps 收尾;HTTP 出錯也先收尾再回傳錯誤
+func serveUntilSignal(hs *http.Server, steps shutdownSteps) error {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sig)
+	errc := make(chan error, 1)
+	go func() { errc <- hs.ListenAndServe() }()
+	select {
+	case err := <-errc:
+		steps.run()
+		return err
+	case s := <-sig:
+		log.Printf("收到 %s,結束", s)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(ctx)
+		steps.run()
+		return nil
+	}
 }

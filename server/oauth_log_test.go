@@ -1,22 +1,19 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
-	"log"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"omixor-core/testutil"
 )
 
 // 觀測 log 的去識別守門測試:走完 register → authorize(錯的配對碼、拒絕、成功)→ token → refresh(含重用)→ MCP,
 // 已知的機密(配對碼、授權碼、code_verifier、CSRF、state、refresh / access token、tool 參數)一個字都不能出現在 log,預期的非機密欄位要出現
 func TestOAuthEventLogRedaction(t *testing.T) {
-	var buf bytes.Buffer
-	old := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(old)
+	buf := testutil.CaptureLog(t)
 
 	o := newOAHTTP(t)
 	client := o.register()
@@ -170,10 +167,7 @@ func logLines(t *testing.T, s string) []map[string]any {
 
 // 同一個 access token 的 valid / read_only_denied / wrong_resource / expired 狀態,以及 resources/read 的 uri,tool 參數不進 log
 func TestOAuthEventLogMCPStates(t *testing.T) {
-	var buf bytes.Buffer
-	old := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(old)
+	buf := testutil.CaptureLog(t)
 
 	o := newOAHTTP(t)
 	access, _, _ := o.login()

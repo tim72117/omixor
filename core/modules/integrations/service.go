@@ -3,7 +3,9 @@ package integrations
 import (
 	"encoding/json"
 	"errors"
+	"omixor-core/egress"
 	"strings"
+	"sync"
 
 	"omixor-core/model"
 	"omixor-core/service"
@@ -28,10 +30,19 @@ const (
 )
 
 // Service 模組的服務層:包核心的 service.Service(權限、稽核、時鐘、store 都用核心的)
-type Service struct{ Svc *service.Service }
+type Service struct {
+	Svc *service.Service
+	// Source 取憑證的來源;nil = StoreSource(解密存在 store 的密文)
+	Source TokenSource
 
-// For 用核心的 service 建立
-func For(svc *service.Service) *Service { return &Service{Svc: svc} }
+	conf Config // 維運設定(For 時取目前的;見 config.go)
+
+	clientOnce sync.Once
+	doer       egress.Doer
+}
+
+// For 用核心的 service 建立(維運設定取模組目前的,見 config.go)
+func For(svc *service.Service) *Service { return &Service{Svc: svc, conf: loadConfig()} }
 
 // lock GitHub / GitLab 設定的「讀了再改」在這把鎖裡(單一程式內;見 service.ModuleLock)
 func (s *Service) lock() func() {
@@ -176,122 +187,54 @@ func (s *Service) saveDoc(org, kind string, data any, at *model.Time, by string)
 
 // ---- GitHub ----
 
-func (s *Service) loadGitHub(org string) (GitHubSettings, error) {
-	var x GitHubSettings
-	ok, at, by, who, err := s.getDoc(org, kindGitHub, &x)
-	if err != nil {
-		return GitHubSettings{}, err
-	}
-	if !ok {
-		return GitHubSettings{Repos: []string{}}, nil
-	}
-	if x.Repos == nil {
-		x.Repos = []string{}
-	}
-	x.Saved, x.UpdatedAt, x.UpdatedBy, x.UpdatedByActor = true, at, by, who
-	return x, nil
-}
-
-func (s *Service) storeGitHub(org string, x GitHubSettings) error {
-	d := x.Clone()
-	d.Saved, d.UpdatedAt, d.UpdatedBy, d.UpdatedByActor = false, nil, "", nil
-	return s.saveDoc(org, kindGitHub, d, x.UpdatedAt, x.UpdatedBy)
-}
-
 // GetGitHubSettings 組織的 GitHub 設定(成員,含角色身分);沒存過回空白預設(saved = false)
 func (s *Service) GetGitHubSettings(p *model.Principal, org string) (*GitHubSettings, error) {
-	if err := s.Svc.RequireViewer(p, org); err != nil {
-		return nil, err
-	}
-	x, err := s.loadGitHub(org)
-	if err != nil {
-		return nil, err
-	}
-	return &x, nil
+	return getSettings(s, githubKind)(p, org)
 }
 
 // SaveGitHubSettings 修改組織的 GitHub 設定(組織管理員)
 func (s *Service) SaveGitHubSettings(p *model.Principal, org string, in GitHubSettingsInput) (*GitHubSettings, error) {
-	if err := s.Svc.RequireOrgAdmin(p, org); err != nil {
-		return nil, err
-	}
-	defer s.lock()()
-	cur, err := s.loadGitHub(org)
+	cur, unlock, err := adminLoad(s, p, org, githubKind)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	repos, err := applyList(cur.Repos, in.Repos, in.Add, in.Remove, NormalizeGitHubRepo, "repo(要寫成 owner/name)")
 	if err != nil {
 		return nil, err
 	}
-	now := s.Svc.NowTime()
-	x := GitHubSettings{Repos: repos, Saved: true, UpdatedAt: &now, UpdatedBy: s.Svc.WhoActor(p)}
-	if err := s.storeGitHub(org, x); err != nil {
+	x, err := commitSettings(s, org, githubKind, p, GitHubSettings{Repos: repos})
+	if err != nil {
 		return nil, err
 	}
-	x.UpdatedBy, x.UpdatedByActor = s.Svc.WhoPresent(x.UpdatedBy) // 存的是 actor id,回給呼叫端的是相容字串
 	s.Svc.Audit(p, "integration.github.save", org, map[string]any{"repos": len(repos)})
 	return &x, nil
 }
 
 // ImportGitHubSettings 第一次搬資料用(組織管理員):核心還沒存過才寫入
 func (s *Service) ImportGitHubSettings(p *model.Principal, org string, in GitHubImport) (*GitHubImportResult, error) {
-	if err := s.Svc.RequireOrgAdmin(p, org); err != nil {
-		return nil, err
-	}
-	defer s.lock()()
-	cur, err := s.loadGitHub(org)
+	cur, unlock, err := adminLoad(s, p, org, githubKind)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	repos, skipped := importList(in.Repos, NormalizeGitHubRepo)
 	if cur.Saved {
 		return &GitHubImportResult{Skipped: skipped, Settings: cur}, nil
 	}
-	now := s.Svc.NowTime()
-	x := GitHubSettings{Repos: repos, Saved: true, UpdatedAt: &now, UpdatedBy: s.Svc.WhoActor(p)}
-	if err := s.storeGitHub(org, x); err != nil {
+	x, err := commitSettings(s, org, githubKind, p, GitHubSettings{Repos: repos})
+	if err != nil {
 		return nil, err
 	}
-	x.UpdatedBy, x.UpdatedByActor = s.Svc.WhoPresent(x.UpdatedBy) // 存的是 actor id,回給呼叫端的是相容字串
 	s.Svc.Audit(p, "integration.github.import", org, map[string]any{"repos": len(repos), "skipped": len(skipped)})
 	return &GitHubImportResult{Imported: true, Skipped: skipped, Settings: x}, nil
 }
 
 // ---- GitLab ----
 
-func (s *Service) loadGitLab(org string) (GitLabSettings, error) {
-	var x GitLabSettings
-	ok, at, by, who, err := s.getDoc(org, kindGitLab, &x)
-	if err != nil {
-		return GitLabSettings{}, err
-	}
-	if !ok {
-		return GitLabSettings{Projects: []string{}}, nil
-	}
-	if x.Projects == nil {
-		x.Projects = []string{}
-	}
-	x.Saved, x.UpdatedAt, x.UpdatedBy, x.UpdatedByActor = true, at, by, who
-	return x, nil
-}
-
-func (s *Service) storeGitLab(org string, x GitLabSettings) error {
-	d := x.Clone()
-	d.Saved, d.UpdatedAt, d.UpdatedBy, d.UpdatedByActor = false, nil, "", nil
-	return s.saveDoc(org, kindGitLab, d, x.UpdatedAt, x.UpdatedBy)
-}
-
 // GetGitLabSettings 組織的 GitLab 設定(成員,含角色身分);沒存過回空白預設(saved = false)
 func (s *Service) GetGitLabSettings(p *model.Principal, org string) (*GitLabSettings, error) {
-	if err := s.Svc.RequireViewer(p, org); err != nil {
-		return nil, err
-	}
-	x, err := s.loadGitLab(org)
-	if err != nil {
-		return nil, err
-	}
-	return &x, nil
+	return getSettings(s, gitlabKind)(p, org)
 }
 
 func normalizeBase(raw string) (string, error) {
@@ -307,14 +250,11 @@ func normalizeBase(raw string) (string, error) {
 
 // SaveGitLabSettings 修改組織的 GitLab 設定(組織管理員)
 func (s *Service) SaveGitLabSettings(p *model.Principal, org string, in GitLabSettingsInput) (*GitLabSettings, error) {
-	if err := s.Svc.RequireOrgAdmin(p, org); err != nil {
-		return nil, err
-	}
-	defer s.lock()()
-	cur, err := s.loadGitLab(org)
+	cur, unlock, err := adminLoad(s, p, org, gitlabKind)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	base := cur.BaseURL
 	if in.BaseURL != nil {
 		if base, err = normalizeBase(*in.BaseURL); err != nil {
@@ -326,26 +266,21 @@ func (s *Service) SaveGitLabSettings(p *model.Principal, org string, in GitLabSe
 	if err != nil {
 		return nil, err
 	}
-	now := s.Svc.NowTime()
-	x := GitLabSettings{BaseURL: base, Projects: projects, Saved: true, UpdatedAt: &now, UpdatedBy: s.Svc.WhoActor(p)}
-	if err := s.storeGitLab(org, x); err != nil {
+	x, err := commitSettings(s, org, gitlabKind, p, GitLabSettings{BaseURL: base, Projects: projects})
+	if err != nil {
 		return nil, err
 	}
-	x.UpdatedBy, x.UpdatedByActor = s.Svc.WhoPresent(x.UpdatedBy) // 存的是 actor id,回給呼叫端的是相容字串
 	s.Svc.Audit(p, "integration.gitlab.save", org, map[string]any{"baseUrl": base, "projects": len(projects)})
 	return &x, nil
 }
 
 // ImportGitLabSettings 第一次搬資料用(組織管理員):核心還沒存過才寫入;網址不對時當作沒設定(列在 skipped)
 func (s *Service) ImportGitLabSettings(p *model.Principal, org string, in GitLabImport) (*GitLabImportResult, error) {
-	if err := s.Svc.RequireOrgAdmin(p, org); err != nil {
-		return nil, err
-	}
-	defer s.lock()()
-	cur, err := s.loadGitLab(org)
+	cur, unlock, err := adminLoad(s, p, org, gitlabKind)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	skipped := []string{}
 	base, err := normalizeBase(in.BaseURL)
 	if err != nil {
@@ -357,12 +292,10 @@ func (s *Service) ImportGitLabSettings(p *model.Principal, org string, in GitLab
 	if cur.Saved {
 		return &GitLabImportResult{Skipped: skipped, Settings: cur}, nil
 	}
-	now := s.Svc.NowTime()
-	x := GitLabSettings{BaseURL: base, Projects: projects, Saved: true, UpdatedAt: &now, UpdatedBy: s.Svc.WhoActor(p)}
-	if err := s.storeGitLab(org, x); err != nil {
+	x, err := commitSettings(s, org, gitlabKind, p, GitLabSettings{BaseURL: base, Projects: projects})
+	if err != nil {
 		return nil, err
 	}
-	x.UpdatedBy, x.UpdatedByActor = s.Svc.WhoPresent(x.UpdatedBy) // 存的是 actor id,回給呼叫端的是相容字串
 	s.Svc.Audit(p, "integration.gitlab.import", org, map[string]any{"baseUrl": base, "projects": len(projects), "skipped": len(skipped)})
 	return &GitLabImportResult{Imported: true, Skipped: skipped, Settings: x}, nil
 }

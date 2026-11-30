@@ -183,17 +183,17 @@ func restrictOAuthAdmin(h Hooks) Hooks {
 	orig := h.Allow
 	h = restrictOAuthWrite(h)
 	h.Allow = func(name string) bool {
-		return (ReadOnlyTools[name] || OAuthWriteTools[name] || OAuthAdminTools[name]) && (orig == nil || orig(name))
+		return (IsReadOnlyTool(name) || OAuthWriteTools[name] || OAuthAdminTools[name]) && (orig == nil || orig(name))
 	}
 	return h
 }
 
 // restrictReadOnly 唯讀授權(OAuth)的限制:
-// 只開放登記為 ReadOnly 的核心工具(額外掛上來的工具也不開放);被擋掉的工具回 ReadOnlyMessage;呼叫前再過 readOnlyGuard(例如 flowchart_render 不能 save)。
+// 只開放登記為 ReadOnly 的核心工具與標了 ReadOnly 的模組工具(其他額外掛上來的工具不開放;見 IsReadOnlyTool);被擋掉的工具回 ReadOnlyMessage;呼叫前再過 readOnlyGuard(例如 flowchart_render 不能 save)。
 // 原本的 Allow / Guard 仍然先生效(兩者都通過才放行)
 func restrictReadOnly(h Hooks) Hooks {
 	allow, guard := h.Allow, h.Guard
-	h.Allow = func(name string) bool { return ReadOnlyTools[name] && (allow == nil || allow(name)) }
+	h.Allow = func(name string) bool { return IsReadOnlyTool(name) && (allow == nil || allow(name)) }
 	h.Guard = func(name string, args map[string]any) error {
 		if guard != nil {
 			if err := guard(name, args); err != nil {
@@ -212,7 +212,7 @@ func restrictReadOnly(h Hooks) Hooks {
 func restrictOAuthWrite(h Hooks) Hooks {
 	allow, guard := h.Allow, h.Guard
 	h.Allow = func(name string) bool {
-		return (ReadOnlyTools[name] || OAuthWriteTools[name]) && (allow == nil || allow(name))
+		return (IsReadOnlyTool(name) || OAuthWriteTools[name]) && (allow == nil || allow(name))
 	}
 	h.Guard = func(name string, args map[string]any) error {
 		if guard != nil {

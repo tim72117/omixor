@@ -84,6 +84,11 @@
         "nullable": false
       },
       {
+        "name": "allow",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
         "name": "expires_at",
         "type": "timestamp with time zone",
         "nullable": false
@@ -96,6 +101,11 @@
       {
         "name": "org",
         "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "owner_only",
+        "type": "boolean",
         "nullable": false
       },
       {
@@ -1008,6 +1018,41 @@
     ]
   },
   {
+    "name": "omixor_content_origins",
+    "columns": [
+      {
+        "name": "kind",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "org",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "ref",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "seal",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "writers",
+        "type": "jsonb",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "org",
+      "kind",
+      "ref"
+    ]
+  },
+  {
     "name": "omixor_decisions",
     "columns": [
       {
@@ -1847,6 +1892,40 @@
     ]
   },
   {
+    "name": "omixor_module_migrations",
+    "columns": [
+      {
+        "name": "applied_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "module",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "tables",
+        "type": "_text",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "module",
+      "version"
+    ]
+  },
+  {
     "name": "omixor_oauth_clients",
     "columns": [
       {
@@ -2085,6 +2164,75 @@
     "primaryKey": [
       "org",
       "user_id"
+    ]
+  },
+  {
+    "name": "omixor_org_secrets",
+    "columns": [
+      {
+        "name": "account",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "check_error",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "checked_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "hint",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "key_id",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "method",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "org",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "scopes",
+        "type": "_text",
+        "nullable": false
+      },
+      {
+        "name": "sealed",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "set_by",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "org",
+      "kind"
     ]
   },
   {
@@ -2330,6 +2478,135 @@
     ]
   },
   {
+    "name": "omixor_runner_runs",
+    "columns": [
+      {
+        "name": "data",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "org",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "run_id",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "runner_id",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "started_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "task_id",
+        "type": "text",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "org",
+      "runner_id",
+      "run_id"
+    ]
+  },
+  {
+    "name": "omixor_runners",
+    "columns": [
+      {
+        "name": "command",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "command_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "command_digest",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "command_task",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "held",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "id",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "last_seen",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "logs_off",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "org",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "owner",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "paused",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "remote_control",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "setting_changes",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "settings",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "task_id",
+        "type": "text",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "org",
+      "id"
+    ]
+  },
+  {
     "name": "omixor_schema_version",
     "columns": [
       {
@@ -2405,6 +2682,39 @@
     ]
   },
   {
+    "name": "omixor_server_ldap",
+    "columns": [
+      {
+        "name": "config",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "id",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "sealed",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "set_by",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "id"
+    ]
+  },
+  {
     "name": "omixor_tokens",
     "columns": [
       {
@@ -2445,6 +2755,11 @@
       {
         "name": "user_id",
         "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "web",
+        "type": "boolean",
         "nullable": false
       }
     ],

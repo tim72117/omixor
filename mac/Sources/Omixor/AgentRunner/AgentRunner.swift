@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// 角色自動執行(App 版;web 版在 console/internal/core,兩邊同一套設計):
+// 角色自動執行(設計沿用舊 console 的版本,它已移除;另一個實作是 repo 的 runner/):
 // 派發(任務排進待領取)時,如果那個角色開了「自動執行」,App 在背景領取,用這台 Mac 的 Claude Code(ClaudeCLI.swift)
 // 以該角色身分處理,做完回報。遠端模式與本機模式都會執行(本機模式連的是本機守護服務):角色端點 /mcp/agent 在 server 上,
 // 領取時伺服器發的角色憑證只寫進權限 600 的暫存 MCP 設定檔給 Claude 用(用完刪掉),不放命令列、紀錄或回報。

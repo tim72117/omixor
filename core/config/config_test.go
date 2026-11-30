@@ -9,39 +9,39 @@ import (
 func mapEnv(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestLoadLegacyAndDefaults(t *testing.T) {
-	c := LoadFrom(mapEnv(map[string]string{"OPS_WEB_PORT": "6000"}))
-	if c.Int(WebPort) != 6000 || !c.IsSet(WebPort) {
-		t.Fatal("新名稱沒設要讀舊名稱", c.Int(WebPort))
+	c := LoadFrom(mapEnv(map[string]string{"OPS_MCP_URL": "http://old/mcp"}))
+	if c.Str(MCPURL) != "http://old/mcp" || !c.IsSet(MCPURL) {
+		t.Fatal("新名稱沒設要讀舊名稱", c.Str(MCPURL))
 	}
-	c = LoadFrom(mapEnv(map[string]string{"OPS_WEB_PORT": "6000", "OMIXOR_WEB_PORT": "7000"}))
-	if c.Int(WebPort) != 7000 {
+	c = LoadFrom(mapEnv(map[string]string{"OPS_MCP_URL": "http://old/mcp", "OMIXOR_MCP_URL": "http://new/mcp"}))
+	if c.Str(MCPURL) != "http://new/mcp" {
 		t.Fatal("新名稱優先")
 	}
-	if len(c.warn) != 1 || strings.Contains(c.warn[0], "6000") {
+	if len(c.warn) != 1 || strings.Contains(c.warn[0], "old/mcp") {
 		t.Fatal("新舊名稱值不同要提醒(且不印值)", c.warn)
 	}
 	c = LoadFrom(mapEnv(nil))
-	if c.Int(WebPort) != 5191 || c.Int(TokenDays) != 90 || c.Str(EvoleapURL) != "https://evoleap.io" {
+	if c.Int(Port) != 8080 || c.Int(TokenDays) != 90 || c.Str(EvoleapURL) != "https://evoleap.io" {
 		t.Fatal("預設值不對")
 	}
-	if c.Bool(NoTimers) || c.IsSet(NoTimers) || c.Str(DatabaseURL) != "" {
+	if c.Bool(OAuthEvoleapLogin) != true || c.IsSet(OAuthEvoleapLogin) || c.Str(DatabaseURL) != "" {
 		t.Fatal("沒設的要是零值")
 	}
 }
 
 func TestTypedAccessorsLenient(t *testing.T) {
-	c := LoadFrom(mapEnv(map[string]string{"OMIXOR_WEB_PORT": "abc", "OMIXOR_NO_TIMERS": "banana", "OMIXOR_AGENT_CRED_HOURS": "1.5"}))
-	if c.Int(WebPort) != 5191 {
+	c := LoadFrom(mapEnv(map[string]string{"PORT": "abc", "OMIXOR_LDAP_START_TLS": "banana", "OMIXOR_AGENT_CRED_HOURS": "1.5"}))
+	if c.Int(Port) != 8080 {
 		t.Fatal("型別錯或超出範圍要回預設(同舊行為)")
 	}
-	if c.Bool(NoTimers) {
+	if c.Bool(LDAPStartTLS) {
 		t.Fatal("布林型別錯當作沒設")
 	}
 	if c.Float(AgentCredHours) != 1.5 {
 		t.Fatal("小數")
 	}
 	for in, want := range map[string]bool{"1": true, "TRUE": true, "yes": true, "on": true, "0": false, "off": false, "no": false} {
-		if got := LoadFrom(mapEnv(map[string]string{"OMIXOR_NO_TIMERS": in})).Bool(NoTimers); got != want {
+		if got := LoadFrom(mapEnv(map[string]string{"OMIXOR_LDAP_START_TLS": in})).Bool(LDAPStartTLS); got != want {
 			t.Errorf("Bool(%q)=%v", in, got)
 		}
 	}
@@ -85,23 +85,9 @@ func TestValidate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "OMIXOR_DATABASE_URL 沒設(必填)") {
 		t.Fatal("server 要必填資料庫網址", err)
 	}
-	if err := LoadFrom(mapEnv(nil)).Validate(Web); err != nil {
-		t.Fatal("web 沒有必填", err)
-	}
 	// 只驗證該程式用到的:local 不管 PORT 的錯
 	if err := LoadFrom(mapEnv(map[string]string{"PORT": "x"})).Validate(Local); err != nil {
 		t.Fatal(err)
-	}
-	// 互斥
-	err = LoadFrom(mapEnv(map[string]string{"OMIXOR_WEB_ADDR": "0.0.0.0:5191", "OMIXOR_WEB_PORT": "6000"})).Validate(Web)
-	if err == nil || !strings.Contains(err.Error(), "連接埠不一樣") {
-		t.Fatal("ADDR 與 PORT 衝突", err)
-	}
-	if err := LoadFrom(mapEnv(map[string]string{"OMIXOR_WEB_ADDR": "0.0.0.0:5191", "OMIXOR_WEB_PORT": "5191"})).Validate(Web); err != nil {
-		t.Fatal(err)
-	}
-	if err := LoadFrom(mapEnv(map[string]string{"OMIXOR_AUTH": "on"})).Validate(Web); err != nil {
-		t.Fatal("OMIXOR_AUTH 不認得的值只警告、不失敗", err)
 	}
 	good := map[string]string{"OMIXOR_DATABASE_URL": "postgres://u:p@h/db", "OMIXOR_LDAP_URL": "ldaps://ad:636", "OMIXOR_LDAP_BIND_DN": "cn=x"}
 	if err := LoadFrom(mapEnv(good)).Validate(Server); err != nil {
@@ -110,21 +96,21 @@ func TestValidate(t *testing.T) {
 }
 
 func TestSecretsMasked(t *testing.T) {
-	const pw, key, tok = "pw-secret-123", "key-secret-456", "tok-secret-789"
+	const pw, key = "pw-secret-123", "key-secret-456"
 	c := LoadFrom(mapEnv(map[string]string{
-		"OMIXOR_DATABASE_URL": "postgres://omixor:" + pw + "@db/omixor", "OMIXOR_SECRET_KEY": key, "OMIXOR_API_TOKEN": tok,
+		"OMIXOR_DATABASE_URL": "postgres://omixor:" + pw + "@db/omixor", "OMIXOR_SECRET_KEY": key,
 		"OMIXOR_LDAP_BIND_PASSWORD": "ldap-secret-000", "OMIXOR_LOCAL_TOKEN": "omx_local-secret",
-		"OMIXOR_WEB_PORT": "5191",
+		"OMIXOR_MCP_URL": "http://x/mcp",
 	}))
 	outs := []string{c.String(), c.GoString(), fmt.Sprintf("%v", c), fmt.Sprintf("%+v", c), fmt.Sprintf("%#v", c), fmt.Sprintf("%s", c), c.LogValue().String()}
 	for _, o := range outs {
-		for _, s := range []string{pw, key, tok, "ldap-secret-000", "omx_local-secret"} {
+		for _, s := range []string{pw, key, "ldap-secret-000", "omx_local-secret"} {
 			if strings.Contains(o, s) {
 				t.Fatalf("輸出洩漏機密 %q:\n%s", s, o)
 			}
 		}
 	}
-	if !strings.Contains(c.String(), "postgres://omixor:***@db/omixor") || !strings.Contains(c.String(), "OMIXOR_WEB_PORT=5191") {
+	if !strings.Contains(c.String(), "postgres://omixor:***@db/omixor") || !strings.Contains(c.String(), "OMIXOR_MCP_URL=http://x/mcp") {
 		t.Fatal("網址只遮密碼、非機密照印\n" + c.String())
 	}
 	// Redact:任何文字裡的機密都被遮掉
@@ -187,7 +173,7 @@ func TestDefinitions(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []string{"OMIXOR_DATABASE_URL", "OMIXOR_SECRET_KEY", "OMIXOR_API_TOKEN", "OMIXOR_LDAP_BIND_PASSWORD", "OMIXOR_LOCAL_TOKEN"} {
+	for _, s := range []string{"OMIXOR_DATABASE_URL", "OMIXOR_SECRET_KEY", "OMIXOR_LDAP_BIND_PASSWORD", "OMIXOR_LOCAL_TOKEN"} {
 		if v, _ := Lookup(s); v == nil || !v.Secret {
 			t.Errorf("%s 要標機密", s)
 		}
@@ -207,7 +193,7 @@ func TestUsage(t *testing.T) {
 			t.Errorf("Usage(Local) 缺 %q", want)
 		}
 	}
-	if strings.Contains(u, "OMIXOR_WEB_PORT") {
-		t.Error("Usage(Local) 不該列 web 的變數")
+	if strings.Contains(u, "OMIXOR_MCP_URL") {
+		t.Error("Usage(Local) 不該列別的程式的變數")
 	}
 }

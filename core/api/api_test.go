@@ -3,7 +3,6 @@ package api_test
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,32 +12,13 @@ import (
 
 	"omixor-core/api"
 	"omixor-core/client"
+	"omixor-core/evoleap/evoleaptest"
 	"omixor-core/model"
 	"omixor-core/service"
 	"omixor-core/store"
 	"omixor-core/storetest"
 	"omixor-core/storetest/testdb"
 )
-
-// 假的 evoleap /api/me
-func fakeEvoleap(t *testing.T) *httptest.Server {
-	users := map[string]string{
-		"evo-boss":   `{"user":{"id":"e1","email":"Boss@Example.com","name":"老闆","google":true}}`,
-		"evo-alice":  `{"user":{"id":"e2","email":"alice@example.com","name":"Alice","google":true}}`,
-		"evo-bob":    `{"user":{"id":"e3","email":"bob@example.com","name":"Bob","google":true}}`,
-		"evo-pw":     `{"user":{"id":"e4","email":"pw@example.com","google":false}}`,
-		"evo-random": `{"user":{"id":"e5","email":"random@example.com","google":true}}`,
-	}
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if u, ok := users[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]; ok {
-			w.Write([]byte(u))
-			return
-		}
-		w.Write([]byte(`{"user":null}`))
-	}))
-	t.Cleanup(s.Close)
-	return s
-}
 
 type env struct {
 	t   *testing.T
@@ -49,7 +29,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	st := storetest.New(t)
-	svc := &service.Service{Store: st, Evoleap: fakeEvoleap(t).URL, Bootstrap: "boss@example.com", TTL: 90 * 24 * time.Hour, LoginPerIP: 1000, LoginTotal: 1000}
+	svc := &service.Service{Store: st, Evoleap: evoleaptest.Me(t).URL, Bootstrap: "boss@example.com", TTL: 90 * 24 * time.Hour, LoginPerIP: 1000, LoginTotal: 1000}
 	srv := httptest.NewServer(api.New(svc).Handler())
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, st: st, svc: svc}

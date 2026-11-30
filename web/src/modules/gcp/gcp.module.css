@@ -1,0 +1,21 @@
+/* GCP 分頁(plugin gcp)自己的樣式;排版、字級、顏色的小片段共用 sections/infrastructure/infrastructure.module.css */
+
+.setupWrap { padding: 24px; max-width: 760px; }
+.topBar { gap: 10px; padding: 8px 16px; }
+.vsep { width: 1px; height: 16px; background: var(--line); }
+/* .list 也設了 flex */
+.nav.nav { width: 300px; flex: none; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--side) 50%, transparent); }
+/* .list-row 也設了 border-bottom */
+.navRow.navRow { border: 0; }
+.navEmpty { padding: 4px 12px; }
+.formGrid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
+.detail { padding: 20px; gap: 14px; max-width: 980px; }
+.rangePicker { width: 200px; }
+.chart150 { height: 150px; }
+.chart110 { height: 110px; }
+/* .select 也設了 min-width */
+.severity.severity { min-width: 120px; }
+.logRow { display: flex; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.sev { width: 58px; flex: none; font-size: var(--fs-xs); font-weight: 700; }
+.logText { user-select: text; word-break: break-all; }
+.logTextOpen { white-space: pre-wrap; }

@@ -1,5 +1,5 @@
-// Package ldapauth 用 LDAP / Active Directory 驗證帳號密碼。伺服器啟動時從環境變數讀設定(FromEnv),
-// 不寫進資料庫;驗證通過後由 service.LoginWithLDAP 換 omixor 自己的 token。
+// Package ldapauth 用 LDAP / Active Directory 驗證帳號密碼。設定來自啟動時的環境變數(FromEnv),
+// 沒設環境變數時可以由網頁設定(service/ldap_settings.go);驗證通過後由 service.LoginWithLDAP 換 omixor 自己的 token。
 //
 // 流程(同 GitLab 的 LDAP 設定:服務帳號搜尋使用者,再用找到的 DN 驗證密碼):
 //
@@ -42,9 +42,11 @@ import (
 
 // Config LDAP 設定
 type Config struct {
-	URL                string
-	StartTLS           bool
-	CACert             string
+	URL      string
+	StartTLS bool
+	CACert   string
+	// CACertPEM 直接給 CA 憑證內容(網頁設定的用這個,不讓畫面指定伺服器上的檔案);CACert 有填時以檔案為準
+	CACertPEM          string
 	InsecureSkipVerify bool
 	BindDN             string
 	BindPassword       string
@@ -172,6 +174,12 @@ func isTrue(s string) bool {
 	return false
 }
 
+// GroupFilterUsesUser 群組篩選有沒有綁到登入的人:沒有 %s 的篩選查到的和是誰無關,只要查得到限制的群組,所有人都會通過。
+// 沒限制群組、或沒給篩選(只看 memberOf,或由呼叫端補預設)不受影響
+func GroupFilterUsesUser(requiredGroup, filter string) bool {
+	return requiredGroup == "" || filter == "" || strings.Contains(filter, "%s")
+}
+
 // fill 補預設值並檢查
 func (c *Config) fill() error {
 	u, err := url.Parse(c.URL)
@@ -192,6 +200,9 @@ func (c *Config) fill() error {
 	}
 	if c.Timeout <= 0 {
 		c.Timeout = 10 * time.Second
+	}
+	if !GroupFilterUsesUser(c.RequiredGroup, c.GroupFilter) {
+		return fmt.Errorf("LDAP 群組篩選要有 %%s(換成使用者 DN)(收到 %q)", c.GroupFilter)
 	}
 	switch {
 	case c.BindDN != "":
@@ -241,22 +252,35 @@ func New(c Config) (*Authenticator, error) {
 	return &Authenticator{cfg: c, dial: dialLDAP}, nil
 }
 
+// caPool 自簽 CA 的憑證池(檔案或直接給的 PEM);都沒給回 nil = 用系統的
+func caPool(c Config) (*x509.CertPool, error) {
+	pem := []byte(c.CACertPEM)
+	if c.CACert != "" {
+		b, err := os.ReadFile(c.CACert)
+		if err != nil {
+			return nil, stageErr(StageCACert, err, "讀不到 LDAP 的 CA 憑證:%w", err)
+		}
+		pem = b
+	} else if c.CACertPEM == "" {
+		return nil, nil
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, stageErr(StageCACert, ErrCACertPEM, "LDAP 的 CA 憑證檔不是有效的 PEM")
+	}
+	return pool, nil
+}
+
 func dialLDAP(c Config) (conn, error) {
 	tc := &tls.Config{InsecureSkipVerify: c.InsecureSkipVerify, MinVersion: tls.VersionTLS12} //nolint:gosec // 只給測試環境,由管理員明確開
 	if u, _ := url.Parse(c.URL); u != nil {
 		tc.ServerName = u.Hostname()
 	}
-	if c.CACert != "" {
-		pem, err := os.ReadFile(c.CACert)
-		if err != nil {
-			return nil, stageErr(StageCACert, err, "讀不到 LDAP 的 CA 憑證:%w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, stageErr(StageCACert, ErrCACertPEM, "LDAP 的 CA 憑證檔不是有效的 PEM")
-		}
-		tc.RootCAs = pool
+	roots, err := caPool(c)
+	if err != nil {
+		return nil, err
 	}
+	tc.RootCAs = roots
 	l, err := ldap.DialURL(c.URL, ldap.DialWithTLSConfig(tc), ldap.DialWithDialer(&net.Dialer{Timeout: c.Timeout}))
 	if err != nil {
 		return nil, stageErr(StageDial, err, "連不到 LDAP 伺服器:%w", err)

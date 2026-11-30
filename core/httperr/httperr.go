@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 
 	"omixor-core/errmask"
 	"omixor-core/service"
@@ -201,4 +202,12 @@ func sentinel(err, base error, status int, msg string, data map[string]any) Info
 	var vc *store.VersionConflictError
 	bare := err.Error() == base.Error() || (errors.As(err, &vc) && err.Error() == vc.Error())
 	return Info{Status: status, Msg: msg, Data: data, Masked: !bare}
+}
+
+// Op 這次請求的操作名稱(路由樣式;沒有就用「方法 路徑」),給 Report 當 log 的操作欄
+func Op(r *http.Request) string {
+	if r.Pattern != "" {
+		return r.Pattern
+	}
+	return r.Method + " " + r.URL.Path
 }

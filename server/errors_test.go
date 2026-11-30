@@ -71,13 +71,20 @@ func TestLocalFailKeepsMessageAndData(t *testing.T) {
 
 // 守門:出口不能直接把 err.Error() 寫進回應(要走 localFail / httperr)
 func TestNoRawErrorInResponses(t *testing.T) {
-	// 白名單(檔案:函式,附理由):localBadFormat 只回解析器的說明;其餘是伺服器啟動 / 命令列的訊息(印在管理者的終端機,不經過 HTTP 回應)
+	// 白名單(檔案:函式,附理由):localBadFormat 只回解析器的說明;其餘是伺服器啟動 / 命令列的訊息(印在管理者的終端機,不經過 HTTP 回應);
+	// cmd/omixor-mcp 與 internal/mcpauth 是本機用戶端工具(不是伺服器),錯誤印在使用者自己的終端機,沒有 HTTP 回應
 	bad, err := errscan.Scan(".", map[string]bool{
 		"errors.go:localBadFormat":      true,
 		"embeddedpg.go:checkPGDataDir":  true,
 		"embeddedpg.go:repairDatabase":  true,
 		"embeddedpg.go:StartEmbeddedPG": true,
 		"local_run.go:runLocal":         true,
+
+		"cmd/omixor-mcp/main.go:tokenFor":          true,
+		"internal/mcpauth/flow.go:parseCallback":   true,
+		"internal/mcpauth/flow.go:exchange":        true,
+		"internal/mcpauth/perm.go:RestrictToOwner": true,
+		"internal/mcpauth/store.go:Lock":           true,
 	})
 	if err != nil {
 		t.Fatal(err)

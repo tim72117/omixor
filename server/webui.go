@@ -1,6 +1,6 @@
 package server
 
-// webui.go 在 /console/ 提供操作畫面(console/ui 建好的檔案,建置時 base = /console/)。
+// webui.go 在 /console/ 提供操作畫面(web/ 建好的檔案,建置時 base = /console/)。
 //
 //	OMIXOR_UI_DIR   畫面檔案的資料夾(Docker 映像裡是 /ui)。沒設(預設)= 整組不掛:沒有 /console、沒有 /api/auth/web/*、REST 不收 cookie,
 //	                行為和沒有這個功能時完全相同。要同時設 OMIXOR_PUBLIC_URL(登入回呼網址與 cookie 的 Secure 由它決定)
@@ -12,6 +12,8 @@ package server
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/base64"
 	"io/fs"
 	"log"
 	"net/http"
@@ -25,9 +27,10 @@ import (
 // uiPrefix 畫面掛載的路徑(要和建置時的 OMIXOR_UI_BASE 相同)
 const uiPrefix = "/console/"
 
-// uiCSP 畫面的 Content-Security-Policy:腳本只收本站;style 要 inline(React 的行內樣式);Markdown 圖片可以是 https
+// uiCSP 畫面的 Content-Security-Policy:腳本只收本站;style 要 inline(React 的行內樣式);Markdown 圖片可以是 https;
+// 音訊只收本站與 storage.googleapis.com(旁白發佈 plugin 的試聽直接從那裡播放,見 core/modules/voice;伺服器的 audio 網址檢查是同一個主機)
 const uiCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; " +
-	"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	"media-src 'self' https://storage.googleapis.com; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var uiContentTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -40,6 +43,7 @@ type uiAsset struct{ raw, gz []byte }
 type webUI struct {
 	files  map[string]uiAsset // 相對路徑(index.html、assets/…)
 	public string             // 對外網址(不含結尾斜線)
+	csp    string             // Content-Security-Policy(cspFor)
 }
 
 // loadWebUI 沒啟用回 nil;設了但不能用時記 log 說明原因(不讓伺服器啟動失敗)
@@ -82,13 +86,28 @@ func loadWebUI(cfg *config.Config) *webUI {
 		log.Printf("沒有提供操作畫面:OMIXOR_UI_DIR(%s)裡沒有 index.html", dir)
 		return nil
 	}
+	u.csp = cspFor(u.files)
 	return u
 }
 
 func (u *webUI) https() bool { return strings.HasPrefix(u.public, "https://") }
 
+// docScriptFile 畫面建置時另存的「文件範本 iframe 要執行的 script」(web/src/lib/docPage.ts)。
+// srcdoc 的 iframe 繼承外層的 CSP,所以只用雜湊放行這一段固定的 script;其他 inline script 照樣擋
+const docScriptFile = "docframe-script.js"
+
+// cspFor 畫面的 CSP:有 docScriptFile 就在 script-src 加它的雜湊
+func cspFor(files map[string]uiAsset) string {
+	a, ok := files[docScriptFile]
+	if !ok {
+		return uiCSP
+	}
+	sum := sha256.Sum256(a.raw)
+	return strings.Replace(uiCSP, "script-src 'self'", "script-src 'self' 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'", 1)
+}
+
 func (u *webUI) securityHeaders(h http.Header) {
-	h.Set("Content-Security-Policy", uiCSP)
+	h.Set("Content-Security-Policy", u.csp)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "same-origin")

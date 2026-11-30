@@ -55,6 +55,9 @@ func (c *Client) ListAgentTasks(org string, f service.TaskFilter) ([]model.Agent
 	if f.ReportTo != "" {
 		q.Set("reportTo", f.ReportTo)
 	}
+	if f.Origin {
+		q.Set("origin", "1")
+	}
 	path := c.agentTasks(org)
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -66,6 +69,12 @@ func (c *Client) ListAgentTasks(org string, f service.TaskFilter) ([]model.Agent
 func (c *Client) GetAgentTask(org, id string) (*model.AgentTask, error) {
 	var t model.AgentTask
 	return &t, c.Do("GET", c.agentTasks(org)+"/"+esc(id), nil, &t)
+}
+
+// PreviewTask 開始一個任務前看的全部內容與綁定它的雜湊
+func (c *Client) PreviewTask(org, id string) (*model.TaskPreview, error) {
+	var v model.TaskPreview
+	return &v, c.Do("GET", c.agentTasks(org)+"/"+esc(id)+"/preview", nil, &v)
 }
 
 func (c *Client) AssignTask(org string, in service.TaskInput) (*model.AgentTask, error) {

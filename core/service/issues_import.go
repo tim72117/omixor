@@ -46,7 +46,7 @@ func (s *Service) importIssue(w *importWho, i model.Issue) (model.Issue, error) 
 	cs := make([]model.Comment, 0, len(i.Comments))
 	for _, c := range i.Comments {
 		if c.ID == "" {
-			c.ID = uuid()
+			c.ID = model.NewUUID()
 		}
 		if c.At.IsZero() {
 			c.At = i.UpdatedAt

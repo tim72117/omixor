@@ -225,7 +225,7 @@ func (s *Service) SaveAgent(p *model.Principal, org string, in model.Agent) (*mo
 			continue
 		}
 		if r.ID == "" {
-			r.ID = uuid()
+			r.ID = model.NewUUID()
 		}
 		if routineIDs[r.ID] {
 			return nil, fail(400, "routines 的 id 重複:%s", r.ID)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -150,3 +151,14 @@ type fakePublic struct {
 
 func (f fakePublic) Error() string                    { return f.msg }
 func (f fakePublic) HTTPError() (int, map[string]any) { return f.status, f.data }
+
+func TestOp(t *testing.T) {
+	r := httptest.NewRequest("GET", "/x/y", nil)
+	if got := Op(r); got != "GET /x/y" {
+		t.Fatalf("沒有路由樣式用方法加路徑,得到 %q", got)
+	}
+	r.Pattern = "GET /x/{id}"
+	if got := Op(r); got != "GET /x/{id}" {
+		t.Fatalf("有路由樣式用樣式,得到 %q", got)
+	}
+}

@@ -59,6 +59,9 @@ type OAuthStore interface {
 
 type Store interface {
 	OAuthStore
+	RunnerStore
+	ContentOriginStore
+	ServerLDAPStore
 	// 使用者、token、操作紀錄
 	CountUsers() (int, error)
 	ListUsers() ([]model.User, error)
@@ -82,9 +85,16 @@ type Store interface {
 	RevokeToken(id string, at time.Time) error
 	// RevokeTokensByDevicePrefix 撤銷裝置名稱以 prefix 開頭、還沒撤銷的全部 token(web session 用),回傳撤銷了幾個
 	RevokeTokensByDevicePrefix(prefix string, at time.Time) (int, error)
+	// RevokeUserTokens 撤銷某位使用者還沒撤銷的全部 token(含 web session 與未用的配對碼),回傳撤銷了幾個
+	RevokeUserTokens(userID string, at time.Time) (int, error)
 	ListTokens(now time.Time) ([]model.Token, error)
 	AddAudit(e model.AuditEntry) error
+	// InsertAudit 同 AddAudit,另回寫進去那筆的流水號(呼叫端要把它回給使用者時用)
+	InsertAudit(e model.AuditEntry) (int64, error)
 	ListAudit(limit int) ([]model.AuditEntry, error)
+	// ListOrgAudit 一個組織的稽核紀錄(新的在前,動態牆用);OrgChangeStamp 組織資料的版本戳記(即時更新用),見 pg_activity.go
+	ListOrgAudit(org string, q AuditQuery) ([]model.AuditEntry, error)
+	OrgChangeStamp(org string) (string, error)
 
 	// actor:使用者、角色、系統內建署名的共同身分(omixor_actors;ISS-36,規格見雲端 DOC-13;方法在 pg_actor.go)。
 	// 啟動遷移固定寫入系統 actor(model.SystemActors)。這一批的 actor 與使用者、角色、成員、token 還沒有連動(後續工作包接)。
@@ -348,6 +358,16 @@ type Store interface {
 	// kind 是保留字(mcp,外部 MCP 登記用專屬方法)或空白時回錯誤。方法在 *_integration.go(見 OrgDoc)
 	GetOrgDoc(org, kind string) (*OrgDoc, error)
 	SaveOrgDoc(org, kind string, d OrgDoc) error
+
+	// 組織的整合憑證(GitHub、GitLab、GCP 的 token / 服務帳戶金鑰;存的是 core/secretbox 的密文,見 org_secret.go)。
+	// 依組織分,kind 要符合 ValidSecretKind 的格式;DeleteOrg 一併刪除。Get 與 Delete 沒有這筆回 ErrNotFound;Save 整列取代。
+	// ListOrgSecretMeta 與 ListOrgSecretRefs 不回密文。SwapOrgSecretSealed 給重新加密用(密文沒變才換)。方法在 pg_org_secret.go
+	GetOrgSecret(org, kind string) (*OrgSecret, error)
+	SaveOrgSecret(s OrgSecret) error
+	DeleteOrgSecret(org, kind string) error
+	ListOrgSecretMeta(org string) ([]OrgSecretMeta, error)
+	ListOrgSecretRefs() ([]OrgSecretRef, error)
+	SwapOrgSecretSealed(org, kind, old, sealed, keyID string) (bool, error)
 
 	// 組織的外部 MCP 登記(伺服器、工具規則、角色權限;依組織分;DeleteOrg 一併刪除;沒有任何密鑰,見 model/mcp.go)。
 	// Get 沒存過回 ErrNotFound;Save 整份取代。方法在 *_mcp.go

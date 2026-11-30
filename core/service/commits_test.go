@@ -8,15 +8,14 @@ import (
 
 	"omixor-core/model"
 	"omixor-core/service"
+	"omixor-core/testutil"
 )
 
 // commits 與 Issue 的連結(ISS-69):冪等、100 筆上限、sha 驗證、引用解析(含專案代號、大小寫、不存在的 key、誤判字串)、
 // fixes 與 mentions、遮罩、權限、角色拒絕、跨組織隔離、受限專案的連結隱藏。沿用 newREnv(受限專案 SEC、公開專案 APP、組織層級 ISS)。
 
-func sha40(c byte) string { return strings.Repeat(string(c), 40) }
-
 func ci(c byte, msg string) service.CommitInput {
-	return service.CommitInput{SHA: sha40(c), Subject: msg}
+	return service.CommitInput{SHA: testutil.Sha40(c), Subject: msg}
 }
 
 func report(t *testing.T, e *rEnv, p *model.Principal, org string, list ...service.CommitInput) *service.CommitReportResult {
@@ -109,8 +108,8 @@ func TestReportCommitsValidation(t *testing.T) {
 	for _, bad := range []string{"", "abc", strings.Repeat("g", 40), strings.Repeat("a", 39), strings.Repeat("a", 41)} {
 		cWantCode(t, rep(service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: bad, Subject: "x"}}}), 400, "sha "+bad)
 	}
-	cWantCode(t, rep(service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('a'), Subject: "x", Parents: []string{"zz"}}}}), 400, "parents")
-	cWantCode(t, rep(service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('a'), Subject: "x", URL: "javascript:alert(1)"}}}), 400, "url")
+	cWantCode(t, rep(service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('a'), Subject: "x", Parents: []string{"zz"}}}}), 400, "parents")
+	cWantCode(t, rep(service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('a'), Subject: "x", URL: "javascript:alert(1)"}}}), 400, "url")
 	// 100 筆可以、101 筆不行
 	var l []service.CommitInput
 	for i := range 101 {
@@ -126,7 +125,7 @@ func TestReportCommitsValidation(t *testing.T) {
 		t.Fatal(res, err)
 	}
 	q, err := e.svc.QueryCommits(e.boss, "o1", service.CommitQueryInput{Repo: "acme/app", SHA: "aaaaaaa"})
-	if err != nil || q.Total != 1 || q.Commits[0].SHA != sha40('a') || q.Commits[0].Repo != "github:acme/app" || q.Commits[0].Verified || q.Commits[0].URL == "" {
+	if err != nil || q.Total != 1 || q.Commits[0].SHA != testutil.Sha40('a') || q.Commits[0].Repo != "github:acme/app" || q.Commits[0].Verified || q.Commits[0].URL == "" {
 		t.Fatalf("%+v %v", q, err)
 	}
 	// 同一批重複的 sha 只算一筆
@@ -135,7 +134,7 @@ func TestReportCommitsValidation(t *testing.T) {
 		t.Fatal(res, err)
 	}
 	// 多行 subject:第一行是 subject,其餘進 body
-	_, err = e.svc.ReportCommits(e.boss, "o1", service.CommitReport{Repo: "ml/r", Commits: []service.CommitInput{{SHA: sha40('e'), Subject: "first line\n\nrest of message"}}})
+	_, err = e.svc.ReportCommits(e.boss, "o1", service.CommitReport{Repo: "ml/r", Commits: []service.CommitInput{{SHA: testutil.Sha40('e'), Subject: "first line\n\nrest of message"}}})
 	chkErr(t, err)
 	q, _ = e.svc.QueryCommits(e.boss, "o1", service.CommitQueryInput{Repo: "ml/r"})
 	if q.Commits[0].Subject != "first line" || !strings.Contains(q.Commits[0].Body, "rest of message") {
@@ -203,7 +202,7 @@ func TestReportCommitsMasksSecrets(t *testing.T) {
 	e := newREnv(t)
 	secret := "omx_abcDEF123456"
 	res, err := e.svc.ReportCommits(e.boss, "o1", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{
-		SHA: sha40('a'), Subject: "use token omx_abcDEF123456 now\x00\x07", Body: "password=hunter2\nAuthorization: Bearer abc.def\nreverts " + sha40('9') + "\nok",
+		SHA: testutil.Sha40('a'), Subject: "use token omx_abcDEF123456 now\x00\x07", Body: "password=hunter2\nAuthorization: Bearer abc.def\nreverts " + testutil.Sha40('9') + "\nok",
 		Branch: "feat/" + secret, AuthorName: "A\x1bB"}}})
 	chkErr(t, err)
 	if res.Created != 1 {
@@ -217,7 +216,7 @@ func TestReportCommitsMasksSecrets(t *testing.T) {
 			t.Fatalf("%q 沒有被遮蔽或清掉:%+v", bad, c)
 		}
 	}
-	if !strings.Contains(c.Subject, "[masked]") || !strings.Contains(c.Body, "password=[masked]") || !strings.Contains(c.Body, sha40('9')) || c.AuthorName != "AB" {
+	if !strings.Contains(c.Subject, "[masked]") || !strings.Contains(c.Body, "password=[masked]") || !strings.Contains(c.Body, testutil.Sha40('9')) || c.AuthorName != "AB" {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -235,9 +234,9 @@ func TestReportCommitsPermissions(t *testing.T) {
 		cWantCode(t, err, 403, "sync "+name)
 		_, err = e.svc.ListIssueCommits(p, "o1", "ISS-1", 10)
 		cWantCode(t, err, 403, "列連結 "+name)
-		_, err = e.svc.LinkIssueCommit(p, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')})
+		_, err = e.svc.LinkIssueCommit(p, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')})
 		cWantCode(t, err, 403, "連結 "+name)
-		cWantCode(t, e.svc.UnlinkIssueCommit(p, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "a/b", SHA: sha40('a')}), 403, "取消連結 "+name)
+		cWantCode(t, e.svc.UnlinkIssueCommit(p, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "a/b", SHA: testutil.Sha40('a')}), 403, "取消連結 "+name)
 	}
 	// 一般成員(不是專案成員)可以回報
 	if _, err := e.svc.ReportCommits(e.alice, "o1", in); err != nil {
@@ -305,9 +304,9 @@ func TestRestrictedProjectHidesLinksNotCommits(t *testing.T) {
 	cWantCode(t, err, 404, "查 SEC-1")
 	_, err = e.svc.ListIssueCommits(e.alice, "o1", "SEC-1", 10)
 	cWantCode(t, err, 404, "列 SEC-1")
-	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "SEC-1", service.CommitLinkInput{Repo: "acme/app", SHA: sha40('a')})
+	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "SEC-1", service.CommitLinkInput{Repo: "acme/app", SHA: testutil.Sha40('a')})
 	cWantCode(t, err, 404, "連 SEC-1")
-	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "SEC-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: sha40('c')}), 404, "取消 SEC-1")
+	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "SEC-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: testutil.Sha40('c')}), 404, "取消 SEC-1")
 	_, err = e.svc.ListIssueCommits(e.alice, "o1", "SEC-99", 10)
 	if service.Code(err) != 404 {
 		t.Fatal(err)
@@ -322,7 +321,7 @@ func TestRestrictedProjectHidesLinksNotCommits(t *testing.T) {
 func TestManualLinkUnlinkAndBareReference(t *testing.T) {
 	e := newREnv(t)
 	// 沒回報過的 sha 當裸參照
-	v, err := e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "GitHub:Acme/App", SHA: sha40('f'), Kind: "found_in", Note: "seen in v1 token=abc123"})
+	v, err := e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "GitHub:Acme/App", SHA: testutil.Sha40('f'), Kind: "found_in", Note: "seen in v1 token=abc123"})
 	chkErr(t, err)
 	if v.Issue != "ISS-1" || v.Kind != "found_in" || v.Origin != "manual" || v.Subject != "" || v.SHA7 != "fffffff" || strings.Contains(v.Note, "abc123") {
 		t.Fatalf("%+v", v)
@@ -332,7 +331,7 @@ func TestManualLinkUnlinkAndBareReference(t *testing.T) {
 		t.Fatalf("%+v", q)
 	}
 	// 之後真的回報:補齊內容(不算新建)、連結維持手動
-	res := reportRepo(t, e, "github:acme/app", e.boss, "o1", service.CommitInput{SHA: sha40('f'), Subject: "real subject, mentions ISS-1"})
+	res := reportRepo(t, e, "github:acme/app", e.boss, "o1", service.CommitInput{SHA: testutil.Sha40('f'), Subject: "real subject, mentions ISS-1"})
 	if res.Created != 0 || len(res.Linked) != 0 {
 		t.Fatalf("%+v", res)
 	}
@@ -343,12 +342,12 @@ func TestManualLinkUnlinkAndBareReference(t *testing.T) {
 	// 參數驗證
 	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: "abc"})
 	cWantCode(t, err, 400, "sha")
-	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a'), Kind: "bogus"})
+	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a'), Kind: "bogus"})
 	cWantCode(t, err, 400, "kind")
-	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-404", service.CommitLinkInput{Repo: "a/b", SHA: sha40('a')})
+	_, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-404", service.CommitLinkInput{Repo: "a/b", SHA: testutil.Sha40('a')})
 	cWantCode(t, err, 404, "Issue 不存在")
 	// 預設種類 manual;再連一次改種類(冪等)
-	v, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "acme/app", SHA: sha40('f')})
+	v, err = e.svc.LinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitLinkInput{Repo: "acme/app", SHA: testutil.Sha40('f')})
 	chkErr(t, err)
 	if v.Kind != "manual" {
 		t.Fatal(v)
@@ -356,7 +355,7 @@ func TestManualLinkUnlinkAndBareReference(t *testing.T) {
 	// 取消連結:前綴也行;不存在 404
 	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: "abc"}), 400, "太短的前綴")
 	chkErr(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: "fffffff"}))
-	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: sha40('f')}), 404, "已取消")
+	cWantCode(t, e.svc.UnlinkIssueCommit(e.alice, "o1", "ISS-1", service.CommitUnlinkInput{Repo: "acme/app", SHA: testutil.Sha40('f')}), 404, "已取消")
 	l, _ := e.svc.ListIssueCommits(e.alice, "o1", "ISS-1", 10)
 	if l.Total != 0 {
 		t.Fatal(l)
@@ -375,29 +374,29 @@ func TestRepoSyncAdvancesToNewest(t *testing.T) {
 	}
 	at := func(ts string) *model.Time { x := mtime(ts); return &x }
 	_, err = e.svc.ReportCommits(e.boss, "o1", service.CommitReport{Repo: "a/b", Source: "ci", Commits: []service.CommitInput{
-		{SHA: sha40('a'), Subject: "old", AuthoredAt: at("2026-01-01T00:00:00Z")},
-		{SHA: sha40('b'), Subject: "new", AuthoredAt: at("2026-01-03T00:00:00Z")},
-		{SHA: sha40('c'), Subject: "mid", AuthoredAt: at("2026-01-02T00:00:00Z")},
+		{SHA: testutil.Sha40('a'), Subject: "old", AuthoredAt: at("2026-01-01T00:00:00Z")},
+		{SHA: testutil.Sha40('b'), Subject: "new", AuthoredAt: at("2026-01-03T00:00:00Z")},
+		{SHA: testutil.Sha40('c'), Subject: "mid", AuthoredAt: at("2026-01-02T00:00:00Z")},
 	}})
 	chkErr(t, err)
 	s, _ = e.svc.GetRepoSync(e.boss, "o1", "a/b")
-	if s.LastSHA != sha40('b') || s.LastSource != "ci" || s.LastAt == nil {
+	if s.LastSHA != testutil.Sha40('b') || s.LastSource != "ci" || s.LastAt == nil {
 		t.Fatalf("%+v", s)
 	}
 	// 補更舊的歷史:位置不倒退
 	_, err = e.svc.ReportCommits(e.boss, "o1", service.CommitReport{Repo: "a/b", Source: "cli", Commits: []service.CommitInput{
-		{SHA: sha40('d'), Subject: "older", AuthoredAt: at("2025-12-01T00:00:00Z")}}})
+		{SHA: testutil.Sha40('d'), Subject: "older", AuthoredAt: at("2025-12-01T00:00:00Z")}}})
 	chkErr(t, err)
 	s, _ = e.svc.GetRepoSync(e.boss, "o1", "a/b")
-	if s.LastSHA != sha40('b') || s.LastSource != "cli" {
+	if s.LastSHA != testutil.Sha40('b') || s.LastSource != "cli" {
 		t.Fatalf("%+v", s)
 	}
 	// 往前進
 	_, err = e.svc.ReportCommits(e.boss, "o1", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{
-		{SHA: sha40('e'), Subject: "newest", AuthoredAt: at("2026-02-01T00:00:00Z")}}})
+		{SHA: testutil.Sha40('e'), Subject: "newest", AuthoredAt: at("2026-02-01T00:00:00Z")}}})
 	chkErr(t, err)
 	s, _ = e.svc.GetRepoSync(e.boss, "o1", "A/B")
-	if s.LastSHA != sha40('e') {
+	if s.LastSHA != testutil.Sha40('e') {
 		t.Fatalf("%+v", s)
 	}
 }

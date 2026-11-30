@@ -99,7 +99,10 @@ func (p *PG) DeleteOrg(id string) error {
 		`delete from omixor_channels where org = $1`,
 		`delete from omixor_incidents where org = $1`,
 		`delete from omixor_org_integrations where org = $1`,
+		`delete from omixor_org_secrets where org = $1`,
 		`delete from omixor_org_system where org = $1`,
+		`delete from omixor_content_origins where org = $1`,
+		`delete from omixor_runners where org = $1`, // 執行紀錄跟著刪(on delete cascade)
 		`delete from omixor_org_members where org = $1`,
 	} {
 		if _, err := tx.Exec(c, q, id); err != nil {

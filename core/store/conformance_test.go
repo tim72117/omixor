@@ -63,6 +63,7 @@ var storeSuite = []struct {
 	{"Incidents", suiteIncidents},
 	{"Decisions", suiteDecisions},
 	{"OrgDoc", suiteOrgDoc},
+	{"OrgSecrets", suiteOrgSecrets},
 	{"MCPConfig", suiteMCPConfig},
 	{"SystemSettings", suiteSystemSettings},
 	{"ServerFeatures", suiteServerFeatures},

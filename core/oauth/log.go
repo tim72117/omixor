@@ -5,7 +5,7 @@ package oauth
 //
 // 去識別規則全部在 logEvent 一處:
 //   - 只記名稱與非機密欄位;配對碼、授權碼、code_verifier、code_challenge、CSRF、state、refresh / access token 一律不進 log
-//     (各端點只放「有沒有帶」的布林值),logEvent 再用黑名單欄位與 omo_/omr_/omc_ 前綴雙重擋一次
+//     (各端點只放「有沒有帶」的布林值),logEvent 再用黑名單欄位與 core/redact(omx_/omo_/omr_/omc_ 前綴等)雙重擋一次
 //   - 來源 IP 只記雜湊前 8 碼;標頭只記名稱不記值
 //   - 輸出走伺服器既有的 log(標準 logger,Cloud Run 從 stdout/stderr 收),不另開檔案、不加環境變數
 
@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"omixor-core/mcp"
+	"omixor-core/redact"
 	"omixor-core/service"
 )
 
@@ -43,8 +44,6 @@ var secretKeys = map[string]bool{
 	"refresh_token": true, "access_token": true, "token": true, "authorization": true, "client_secret": true, "arguments": true, "args": true,
 }
 
-var secretValRE = regexp.MustCompile(`\bom[orc]_[A-Za-z0-9_-]{8,}`)
-
 func trunc(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])
@@ -55,14 +54,14 @@ func trunc(s string, n int) string {
 func scrub(v any) any {
 	switch x := v.(type) {
 	case string:
-		return secretValRE.ReplaceAllString(trunc(x, 300), "[redacted]")
+		return redact.Secrets(trunc(x, 300))
 	case []string:
 		out := make([]string, 0, len(x))
 		for i, s := range x {
 			if i >= 10 {
 				break
 			}
-			out = append(out, secretValRE.ReplaceAllString(trunc(s, 300), "[redacted]"))
+			out = append(out, redact.Secrets(trunc(s, 300)))
 		}
 		return out
 	}
@@ -211,11 +210,11 @@ func (h *Handler) ObserveMCP(next http.Handler) http.Handler {
 		for _, name := range calls {
 			switch {
 			case write: // mcp:write(mcp:admin 再加 OAuthAdminTools):唯讀工具與 OAuthWriteTools 之外、或回了「不開放」訊息 = 被擋
-				if !(mcp.ReadOnlyTools[name] || mcp.OAuthWriteTools[name] || (admin && mcp.OAuthAdminTools[name])) || strings.Contains(rec.head.String(), mcp.OAuthNotAvailableMessage) {
+				if !(mcp.IsReadOnlyTool(name) || mcp.OAuthWriteTools[name] || (admin && mcp.OAuthAdminTools[name])) || strings.Contains(rec.head.String(), mcp.OAuthNotAvailableMessage) {
 					d["token_state"] = "tool_denied"
 					return
 				}
-			case !mcp.ReadOnlyTools[name] || strings.Contains(rec.head.String(), mcp.ReadOnlyMessage):
+			case !mcp.IsReadOnlyTool(name) || strings.Contains(rec.head.String(), mcp.ReadOnlyMessage):
 				d["token_state"] = "read_only_denied"
 				return
 			}

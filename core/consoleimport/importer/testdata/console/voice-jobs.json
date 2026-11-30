@@ -1,0 +1,8 @@
+[
+ {"all": false, "baseline": {}, "by": "tim@example.com", "changes": [], "checks": 0, "createdAt": "2026-10-03T08:00:00Z", "failedClips": [], "id": "VJ-3", "log": [], "scripts": ["launch/2.3.json"], "state": "queued", "updatedAt": "2026-10-03T08:00:00Z"},
+ {"all": false, "baseline": {"launch/2.1.json": {"files": [], "sha": "abc"}}, "by": "tim@example.com",
+  "changes": [{"added": [{"file": "launch/ab12cd34ef56.mp3", "ms": 2500, "text": "hello"}], "clips": 3, "isNew": true, "path": "launch/2.1.voice.json", "publish": "ok", "removed": 0, "sha": "def", "totalMs": 9000}],
+  "checks": 2, "createdAt": "2026-10-01T08:00:00Z", "failedClips": [], "id": "VJ-1", "log": [{"date": "2026-10-01T08:00:00Z", "text": "created"}],
+  "publishedAt": "2026-10-01T10:00:00Z", "publishedTo": "https://site.example.com", "scripts": ["launch/2.1.json"], "state": "published", "updatedAt": "2026-10-01T10:00:00Z"},
+ {"all": true, "baseline": {}, "by": "mcp", "changes": [], "checks": 1, "createdAt": "2026-10-02T08:00:00Z", "failedClips": [], "id": "VJ-2", "limit": 3, "log": [], "scripts": [], "state": "nothingToDo", "updatedAt": "2026-10-02T09:00:00Z"}
+]

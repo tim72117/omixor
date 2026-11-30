@@ -7,6 +7,7 @@ import (
 
 	"omixor-core/model"
 	"omixor-core/service"
+	"omixor-core/testutil"
 )
 
 // 子項完成證據的查核(ISS-44)。sha40、ci、reportRepo 見 commits_test.go
@@ -41,7 +42,7 @@ func TestIssueItemEvidenceCheck(t *testing.T) {
 	e := newREnv(t)
 	is := e.appIssue.ID
 	setIssueRepo(t, e, is, "github:acme/app")
-	full := `{"commit":"` + sha40('a') + `","tests":"ok"}`
+	full := `{"commit":"` + testutil.Sha40('a') + `","tests":"ok"}`
 
 	early := doneItem(t, e, is, full)
 	wantCheck(t, early, model.EvidenceUnverifiable, true)
@@ -99,7 +100,7 @@ func TestIssueItemEvidenceCheck(t *testing.T) {
 func TestIssueItemEvidenceCheckScopeAndVisibility(t *testing.T) {
 	e := newREnv(t)
 	// 裸參照(手動連結沒回報過的 sha)不算回報過
-	if _, err := e.svc.LinkIssueCommit(e.boss, "o1", e.orgIss.ID, service.CommitLinkInput{Repo: "acme/app", SHA: sha40('d')}); err != nil {
+	if _, err := e.svc.LinkIssueCommit(e.boss, "o1", e.orgIss.ID, service.CommitLinkInput{Repo: "acme/app", SHA: testutil.Sha40('d')}); err != nil {
 		t.Fatal(err)
 	}
 	wantCheck(t, doneItem(t, e, e.orgIss.ID, `{"commit":"ddddddd"}`), model.EvidenceUnverifiable, true)

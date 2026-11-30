@@ -322,45 +322,49 @@ func (p *PG) SaveAgentCredential(cr model.AgentCredential) error {
 	if _, err := tx.Exec(c, `delete from omixor_agent_credentials where org = $1 and task_id = $2`, cr.Org, cr.TaskID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(c, `insert into omixor_agent_credentials (token_hash, org, agent_id, task_id, issued_at, expires_at)
-		values ($1,$2,$3,$4,$5,$6)`, cr.Hash, cr.Org, cr.AgentID, cr.TaskID, secs(cr.IssuedAt.Time), secs(cr.ExpiresAt.Time)); err != nil {
+	var allow []byte // nil = SQL null
+	if cr.Allow != nil {
+		allow = jb(cr.Allow)
+	}
+	if _, err := tx.Exec(c, `insert into omixor_agent_credentials (token_hash, org, agent_id, task_id, issued_at, expires_at, owner_only, allow)
+		values ($1,$2,$3,$4,$5,$6,$7,$8)`, cr.Hash, cr.Org, cr.AgentID, cr.TaskID, secs(cr.IssuedAt.Time), secs(cr.ExpiresAt.Time), cr.OwnerOnly, allow); err != nil {
 		return fkErr(err)
 	}
 	return tx.Commit(c)
 }
 
-func (p *PG) AgentCredentialForTask(org, taskID string) (*model.AgentCredential, error) {
-	c, cancel := ctx()
-	defer cancel()
+const credentialCols = `token_hash, org, agent_id, task_id, issued_at, expires_at, owner_only, allow`
+
+func scanCredential(row pgx.Row) (*model.AgentCredential, error) {
 	var cr model.AgentCredential
 	var issued, exp time.Time
-	err := p.pool.QueryRow(c, `select token_hash, org, agent_id, task_id, issued_at, expires_at from omixor_agent_credentials
-		where org = $1 and task_id = $2`, org, taskID).Scan(&cr.Hash, &cr.Org, &cr.AgentID, &cr.TaskID, &issued, &exp)
+	var allow []byte
+	err := row.Scan(&cr.Hash, &cr.Org, &cr.AgentID, &cr.TaskID, &issued, &exp, &cr.OwnerOnly, &allow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := unmarshalIfSet(allow, &cr.Allow); err != nil {
 		return nil, err
 	}
 	cr.IssuedAt, cr.ExpiresAt = model.Time{Time: issued.UTC()}, model.Time{Time: exp.UTC()}
 	return &cr, nil
 }
 
+func (p *PG) AgentCredentialForTask(org, taskID string) (*model.AgentCredential, error) {
+	c, cancel := ctx()
+	defer cancel()
+	return scanCredential(p.pool.QueryRow(c, `select `+credentialCols+` from omixor_agent_credentials
+		where org = $1 and task_id = $2`, org, taskID))
+}
+
 func (p *PG) AgentCredentialByHash(h []byte) (*model.AgentCredential, error) {
 	c, cancel := ctx()
 	defer cancel()
-	var cr model.AgentCredential
-	var issued, exp time.Time
-	err := p.pool.QueryRow(c, `select token_hash, org, agent_id, task_id, issued_at, expires_at from omixor_agent_credentials
-		where token_hash = $1`, h).Scan(&cr.Hash, &cr.Org, &cr.AgentID, &cr.TaskID, &issued, &exp)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	cr.IssuedAt, cr.ExpiresAt = model.Time{Time: issued.UTC()}, model.Time{Time: exp.UTC()}
-	return &cr, nil
+	return scanCredential(p.pool.QueryRow(c, `select `+credentialCols+` from omixor_agent_credentials
+		where token_hash = $1`, h))
 }
 
 func (p *PG) DeleteAgentCredentials(org, taskID, agentID string) error {

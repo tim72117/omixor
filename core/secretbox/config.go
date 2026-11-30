@@ -19,6 +19,16 @@ func FromConfig(cfg *config.Config) (Box, error) {
 	return NewAES(active, old...)
 }
 
+// Keyed 依設定建立一定有金鑰的箱子;沒設 OMIXOR_SECRET_KEY 回 (nil, nil)。
+// 給「不允許明文」的機密用(組織的整合憑證,v2):呼叫端看到 nil 就拒絕寫入,不要退回明文箱子
+func Keyed(cfg *config.Config) (Box, error) {
+	active, old, err := keysFrom(cfg)
+	if err != nil || active == nil {
+		return nil, err
+	}
+	return NewAES(active, old...)
+}
+
 // keysFrom 取出 active 與舊金鑰;任何一把壞了就回錯誤(config 的訊息只點名變數,不含值)
 func keysFrom(cfg *config.Config) (active []byte, old [][]byte, err error) {
 	act, err := cfg.Keys(config.SecretKey)
@@ -51,7 +61,7 @@ func Diagnose(cfg *config.Config) (Level, string) {
 	case err != nil:
 		return Fatal, err.Error()
 	case active == nil:
-		return Warn, "no " + config.SecretKey.Name + " set: secrets will be stored without encryption (v0)"
+		return Warn, "no " + config.SecretKey.Name + " set: secrets will be stored without encryption (v0), and org integration credentials (GitHub, GitLab, GCP) cannot be saved"
 	}
 	return Info, fmt.Sprintf("secrets encrypted with AES-256-GCM (key id %s, %d old key(s))", KeyID(active), len(old))
 }

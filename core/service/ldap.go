@@ -31,15 +31,36 @@ type LDAPSettings struct {
 	Failures *LoginFailures
 	// KeepCase 帳號照輸入的大小寫交給目錄(目錄自己轉小寫當 ID;console 的網頁登入要保留大小寫);false = 先轉小寫
 	KeepCase bool
-	// Rate 這個入口自己的頻率限制,密碼驗證通過不佔名額;nil = 和其他 LDAP 入口共用、成功也計(server 一律 nil)
+	// Rate 這個入口自己的頻率限制,密碼驗證通過不佔名額;nil = 和其他 LDAP 入口共用、成功也計(server 只有網頁登入給,見 web_ldap.go)
 	Rate *LoginRate
 	// UncheckedMaxAge 目錄查不了帳號時,一次 OAuth 授權最長可以用多久(0 = DefaultUncheckedLDAPAge),見 oauth_ldap.go
 	UncheckedMaxAge time.Duration
+	// probe 網頁設定的測試登入(目錄是還沒套用的候選):密碼正確只退回這次預扣,不清掉帳號已經記的失敗次數
+	probe bool
 }
 
-// LDAPSettings 伺服器啟動時設定的目錄登入(Dir 為 nil = 沒有啟用)
+// LDAPSettings 目前的目錄登入:網頁設定的,否則啟動時的欄位(Dir 為 nil = 沒有啟用)
 func (s *Service) LDAPSettings() LDAPSettings {
-	return LDAPSettings{Dir: s.LDAP, Admins: s.LDAPAdmins, EmailDomain: s.LDAPEmailDomain, TrustMail: s.LDAPTrustMail}
+	set, _ := s.ldapSnapshot()
+	return set
+}
+
+// ldapSnapshot 目前的設定與它是哪一版(網頁每次儲存都換一個 *ldapState,指標就是版本;nil = 啟動時的欄位)
+func (s *Service) ldapSnapshot() (LDAPSettings, *ldapState) {
+	if st := s.ldapLive.Load(); st != nil { // 網頁設定的(ldap_settings.go):可以在執行中換
+		return st.set, st
+	}
+	return LDAPSettings{Dir: s.LDAP, Admins: s.LDAPAdmins, EmailDomain: s.LDAPEmailDomain, TrustMail: s.LDAPTrustMail}, nil
+}
+
+// LDAPSnapshot 目前的設定與它的世代(網頁存過新設定就換;環境變數的設定固定是空字串)。
+// 驗證和之後的動作分成兩個請求的入口(OAuth 同意頁)記下世代,之後比對
+func (s *Service) LDAPSnapshot() (LDAPSettings, string) {
+	set, st := s.ldapSnapshot()
+	if st == nil {
+		return set, ""
+	}
+	return set, st.generation
 }
 
 // DataRateLimited 429 的 Data 有這個鍵 = 超過頻率限制(不是帳號失敗鎖定);只有帶 LDAPSettings.Rate 的呼叫才有
@@ -50,11 +71,12 @@ const DataRateLimited = "rateLimited"
 //   - LDAPAdmins 名單上的帳號是伺服器管理員(每次登入都確認;從名單拿掉不會自動降級,要到使用者管理改)
 //   - email 取目錄裡的 mail;沒有就用「帳號@LDAPEmailDomain」;兩個都沒有就不能建立(組織成員是用 email 加的)
 func (s *Service) LoginWithLDAP(username, password, device, ip string) (*LoginResult, error) {
-	u, err := s.ProveLDAP(s.LDAPSettings(), username, password, ip)
+	set, version := s.ldapSnapshot()
+	u, err := s.ProveLDAP(set, username, password, ip)
 	if err != nil {
 		return nil, err
 	}
-	return s.issueToken(u, device, s.mt(), "ldap")
+	return s.issueUnderLDAP(version, func() (*LoginResult, error) { return s.issueToken(u, device, s.mt(), "ldap") })
 }
 
 // ProveLDAP 用目錄帳號密碼證明身分、回傳對上的 omixor 使用者(不發 token;REST 登入與 OAuth 同意頁共用,
@@ -120,6 +142,10 @@ func (s *Service) VerifyDirectory(set LDAPSettings, username, password, ip strin
 		return nil, &Error{Code: 429, Msg: fmt.Sprintf("這個帳號連續輸錯太多次,請 %d 分鐘後再試", int(wait/time.Minute)+1),
 			Data: map[string]any{"retryAfter": max1(int(wait.Seconds()))}}
 	}
+	passed := fails.Succeeded // 目錄認得這組帳密
+	if set.probe {
+		passed = fails.Abort
+	}
 	id, err := set.Dir.Authenticate(typed, password)
 	if err != nil {
 		if errors.Is(err, ldapauth.ErrInvalidCredentials) {
@@ -127,14 +153,14 @@ func (s *Service) VerifyDirectory(set LDAPSettings, username, password, ip strin
 			return nil, fail(401, "帳號或密碼錯誤")
 		}
 		if errors.Is(err, ldapauth.ErrNotInGroup) {
-			fails.Succeeded(username)
+			passed(username)
 			s.Audit(nil, "login.denied", "", map[string]any{"via": "ldap", "username": username, "reason": "not-in-group"})
 			return nil, fail(403, "%s", ldapauth.ErrNotInGroup.Error())
 		}
 		fails.Abort(username)
 		return nil, &DirectoryError{Cause: err}
 	}
-	fails.Succeeded(username)
+	passed(username)
 	if set.Rate != nil {
 		set.Rate.refund(window, limitKey(ip))
 	}
@@ -170,13 +196,21 @@ func (s *Service) ResolveDirectoryUserWith(set LDAPSettings, id DirectoryIdentit
 
 // resolveDirectory ResolveDirectoryUser 的本體,email 網域與是否信任 mail 照 set
 func (s *Service) resolveDirectory(set LDAPSettings, id DirectoryIdentity, isAdmin bool) (*model.User, error) {
-	return s.resolveExternalUser(externalIdentity{
+	return s.resolveExternalUser(set.externalIdentity(id, isAdmin))
+}
+
+// externalIdentity 目錄身分依這份設定對到使用者的政策
+func (set LDAPSettings) externalIdentity(id DirectoryIdentity, isAdmin bool) externalIdentity {
+	return externalIdentity{
 		key: LDAPIDPrefix + id.ID, email: directoryEmail(set.EmailDomain, id.ID, id.Email), name: id.Name,
 		admin: isAdmin, trustMail: set.TrustMail,
 		via: "ldap", detail: map[string]any{"username": id.ID},
 		noEmail: fail(403, "這個 LDAP 帳號(%s)沒有 email:目錄裡要有 mail 屬性,或請管理員設定 OMIXOR_LDAP_EMAIL_DOMAIN", id.ID),
 		pending: "管理員已經用這個 email(%s)預先加入你,但這台伺服器不會自動把 LDAP 帳號對上預先加入的名單。請先讓管理員移除這筆,或請伺服器管理員開 OMIXOR_LDAP_TRUST_MAIL",
-	})
+		pendingHost: "%s 是這台本機守護服務的本機使用者(OMIXOR_LOCAL_USER),移除不掉,LDAP 帳號預設也不會自動對上。" +
+			"先確認目錄的 mail 屬性使用者自己改不了,再開啟「信任 mail」:LDAP 用環境變數設定的,加 OMIXOR_LDAP_TRUST_MAIL=true 重新啟動;" +
+			"在網頁儲存的,到 LDAP 登入設定打開「信任 mail」。然後重新登入",
+	}
 }
 
 // directoryEmail 目錄帳號的 email:目錄的 mail(沒有 @ 或是保留的本機身分當作沒有),沒有就「帳號@domain」,都沒有回空字串

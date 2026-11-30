@@ -63,10 +63,12 @@ func ConfigureGitLab(svc *service.Service, getenv func(string) string, public st
 		return fmt.Errorf("OMIXOR_GITLAB_EMAIL_DOMAINS 沒有任何網域(收到 %q)", domains)
 	}
 	if g.LinkLDAP {
-		_, lookup := svc.LDAP.(service.DirectoryLookup)
-		can, ok := svc.LDAP.(interface{ CanLookup() bool })
-		if !lookup || (ok && !can.CanLookup()) {
-			return fmt.Errorf("OMIXOR_GITLAB_LINK_LDAP 要同時啟用 LDAP 登入,而且用服務帳號(OMIXOR_LDAP_BIND_DN、BASE_DN)")
+		if !service.CanLookupDirectory(svc.LDAPSettings().Dir) {
+			if !svc.StoredLDAPManaged() {
+				return fmt.Errorf("OMIXOR_GITLAB_LINK_LDAP 要同時啟用 LDAP 登入,而且用服務帳號(OMIXOR_LDAP_BIND_DN、BASE_DN)")
+			}
+			// 網頁存的設定有問題不能讓伺服器起不來;這段期間有 LDAP 身分的 GitLab 登入會被拒(502)
+			log.Printf("警告:OMIXOR_GITLAB_LINK_LDAP 開著,但網頁設定的 LDAP 目前不能用服務帳號查詢;請在網頁修正")
 		}
 	}
 	svc.GitLab = g

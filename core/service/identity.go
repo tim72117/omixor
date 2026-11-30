@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"strings"
 
 	"omixor-core/model"
 	"omixor-core/store"
@@ -21,6 +22,8 @@ type externalIdentity struct {
 	detail  map[string]any // 稽核要附的識別欄位(例如 username)
 	noEmail error          // email 空又要建立時回的錯誤
 	pending string         // email-pending 時的說明(%s = email)
+	// pendingHost 同 pending,但那位是宿主固定的使用者(Service.HostUserEmail):沒有「移除這筆」可做
+	pendingHost string
 }
 
 func (x externalIdentity) auditDetail(extra ...any) map[string]any {
@@ -34,6 +37,50 @@ func (x externalIdentity) auditDetail(extra ...any) map[string]any {
 	return d
 }
 
+// externalDenial 這個身分不能對上使用者的原因(稽核用的代碼與其他欄位)和對外錯誤
+type externalDenial struct {
+	reason string
+	extra  []any
+	err    error
+}
+
+// matchExternalUser 只讀:這個身分對到哪位既有使用者(nil = 要新建);trustMail 接手預先加入的人時回傳的 EvoleapID 已換成 x.key(還沒存)
+func (s *Service) matchExternalUser(x externalIdentity) (*model.User, *externalDenial, error) {
+	u, err := s.Store.UserByEvoleapID(x.key)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, nil, err
+	}
+	if u != nil {
+		return u, nil, nil
+	}
+	if x.email == "" {
+		return nil, &externalDenial{reason: "no-email", err: x.noEmail}, nil
+	}
+	other, err := s.Store.UserByEmail(x.email)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if other.EvoleapID != "" {
+		// 這個 email 已經是另一個身分(evoleap、別的 LDAP 或 GitLab 帳號)在用:不能接管
+		return nil, &externalDenial{reason: "email-in-use", extra: []any{"other", other.ID},
+			err: fail(403, "這個 email(%s)已經是另一個帳號在用,請聯絡管理員", x.email)}, nil
+	}
+	// 管理員先用 email 加進名單、還沒對上身分的人。來源的 mail 使用者自己改得動的話,
+	// 這一步等於讓人用自己填的 email 接手別人預先加入的身分(連同組織權限),所以要管理員明確開信任設定
+	if !x.trustMail {
+		why := x.pending
+		if s.HostUserEmail != "" && strings.EqualFold(other.Email, s.HostUserEmail) {
+			why = x.pendingHost
+		}
+		return nil, &externalDenial{reason: "email-pending", extra: []any{"other", other.ID}, err: fail(403, why, x.email)}, nil
+	}
+	other.EvoleapID = x.key
+	return other, nil, nil
+}
+
 // resolveExternalUser 外部身分對上 omixor 使用者(LDAP、GitLab 共用):
 //   - 用 key 找;第一次出現的人自動建立成一般使用者(admin 為真則是伺服器管理員)
 //   - 同 email 已被另一個身分用 → 403;管理員預先用 email 加入但還沒對上身分的人,trustMail 才接手
@@ -42,40 +89,21 @@ func (x externalIdentity) auditDetail(extra ...any) map[string]any {
 // 回傳已存好的使用者(LastLoginAt 已更新)
 func (s *Service) resolveExternalUser(x externalIdentity) (*model.User, error) {
 	now := s.mt()
-	u, err := s.Store.UserByEvoleapID(x.key)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	u, denied, err := s.matchExternalUser(x)
+	if err != nil {
 		return nil, err
 	}
-	if u == nil {
-		if x.email == "" {
-			s.Audit(nil, "login.denied", "", x.auditDetail("reason", "no-email"))
-			return nil, x.noEmail
-		}
-		if other, err := s.Store.UserByEmail(x.email); err == nil {
-			if other.EvoleapID != "" {
-				// 這個 email 已經是另一個身分(evoleap、別的 LDAP 或 GitLab 帳號)在用:不能接管
-				s.Audit(nil, "login.denied", "", x.auditDetail("reason", "email-in-use", "other", other.ID))
-				return nil, fail(403, "這個 email(%s)已經是另一個帳號在用,請聯絡管理員", x.email)
-			}
-			// 管理員先用 email 加進名單、還沒對上身分的人。來源的 mail 使用者自己改得動的話,
-			// 這一步等於讓人用自己填的 email 接手別人預先加入的身分(連同組織權限),所以要管理員明確開信任設定
-			if !x.trustMail {
-				s.Audit(nil, "login.denied", "", x.auditDetail("reason", "email-pending", "other", other.ID))
-				return nil, fail(403, x.pending, x.email)
-			}
-			u = other
-			u.EvoleapID = x.key
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
+	if denied != nil {
+		s.Audit(nil, "login.denied", "", x.auditDetail(append([]any{"reason", denied.reason}, denied.extra...)...))
+		return nil, denied.err
 	}
-	if u == nil {
+	created := u == nil
+	if created {
 		role := "member"
 		if x.admin {
 			role = "admin"
 		}
 		u = &model.User{ID: RandID("u_", 9), EvoleapID: x.key, Email: x.email, Role: role, CreatedAt: now}
-		s.Audit(&model.Principal{User: *u}, "user.created", "", x.auditDetail("role", role))
 	}
 	if u.Disabled {
 		d := map[string]any{"via": x.via, "reason": "disabled"}
@@ -96,6 +124,9 @@ func (s *Service) resolveExternalUser(x externalIdentity) (*model.User, error) {
 	u.LastLoginAt = &now
 	if err := s.saveUser(u); err != nil {
 		return nil, err
+	}
+	if created { // 存好才有 actor 可以署名
+		s.Audit(&model.Principal{User: *u}, "user.created", "", x.auditDetail("role", u.Role))
 	}
 	return u, nil
 }

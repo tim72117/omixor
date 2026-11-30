@@ -37,8 +37,8 @@ const (
 	OAuthLockTime    = 10 * time.Minute
 
 	oauthPrefixAccess  = model.OAuthTokenPrefix
-	oauthPrefixRefresh = "omr_"
-	oauthPrefixCode    = "omc_"
+	oauthPrefixRefresh = model.OAuthRefreshPrefix
+	oauthPrefixCode    = model.OAuthCodePrefix
 )
 
 // OAuthError OAuth 的錯誤(RFC 6749):Code 是 error 欄位的值,Status 是 HTTP 狀態碼;

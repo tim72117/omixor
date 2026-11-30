@@ -2,20 +2,14 @@ package mcp
 
 import "strings"
 
-// identityDescReplacer 外部規格(console 的 spec/tools.json,Swift 匯出、不手改)裡提到「帶 agent」的句子;
-// Swift 改了句子要同步改這裡(console/internal/mcp/identity_spec_test.go 擋下對不上的情況)
-var identityDescReplacer = strings.NewReplacer(
-	"When working as a role, pass agent and the draft is attributed to that role.", "The draft is signed by the caller; an agent identity cannot be specified.",
-)
-
 // 「身分假冒」型的 agent 參數:讓呼叫者以某角色的身分署名、或依該角色的 docAccess 讀寫。
-// 人類呼叫的端點(目前是 console 本機的 /mcp)不允許:收到就回 400,不靜默忽略(靜默忽略會讓人以為署名了角色)。
+// 人類呼叫的端點(管理端點與統一入口)不允許:收到就回 400,不靜默忽略(靜默忽略會讓人以為署名了角色)。
 // 要以角色身分工作:agent_task_claim 領任務拿角色憑證,連角色端點(/mcp/agent,身分由憑證決定)。
 //
 // 對象選擇型的 agent(agent_context、agent_tasks、agent_task_claim、agents 的 id、dispatch_ 的 agent)不在這裡:
 // 它們只是「要看哪個角色」,不會讓呼叫者取得那個角色的身分或權限。
 //
-// 所有人類端點(AdminEndpoint、console 的 /mcp)都套用;角色端點(AgentEndpoint)不受影響:Guard 強制成憑證的角色。
+// 所有人類端點(AdminEndpoint、UnifiedEndpoint)都套用;角色端點(AgentEndpoint)不受影響:Guard 強制成憑證的角色。
 // 共用工具本身也擋(identityAgent、Session.Author),沒掛 Guard 或 RunNested 也繞不過。
 
 // IdentityAgentTools 帶 agent 就是「以該角色身分」的工具
@@ -44,7 +38,7 @@ func RejectIdentityAgent(tool string, args map[string]any) error {
 }
 
 // RejectAgentArg args 帶了 agent(非字串、或字串但不是空白)就回 400;沒給、空字串、空白放行。
-// 與工具名稱無關(console 的 issueAuthor 這類只看 args 的檢查共用)
+// 與工具名稱無關(只看 args 的檢查共用)
 func RejectAgentArg(args map[string]any) error {
 	if v, ok := args["agent"]; ok {
 		if s, isStr := v.(string); !isStr || strings.TrimSpace(s) != "" {
@@ -70,9 +64,6 @@ func WithoutIdentityAgent(defs []any) []any {
 		cp := map[string]any{}
 		for k, v := range m {
 			cp[k] = v
-		}
-		if desc, ok := m["description"].(string); ok {
-			cp["description"] = identityDescReplacer.Replace(desc)
 		}
 		if sch, ok := m["inputSchema"].(map[string]any); ok {
 			s2 := map[string]any{}

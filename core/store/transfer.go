@@ -1,7 +1,6 @@
 package store
 
 import (
-	"crypto/rand"
 	"fmt"
 	"time"
 
@@ -48,14 +47,6 @@ func TaskCounts(tasks []model.AgentTask, agentID string) (map[string]int, int) {
 	return by, n
 }
 
-func newNoteID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%X-%X-%X-%X-%X", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
 // transferAgentTasks 在 st 上做轉移(呼叫端負責放在原子區塊裡)。不檢查角色是否存在(外鍵與 service 負責)
 func transferAgentTasks(st Store, org string, o AgentTransfer) (AgentTransferResult, error) {
 	res := AgentTransferResult{ByStatus: map[string]int{}}
@@ -84,7 +75,7 @@ func transferAgentTasks(st Store, org string, o AgentTransfer) (AgentTransferRes
 		x.AgentID = o.To
 		x.UpdatedAt = at
 		if o.NoteText != "" {
-			x.Notes = append(x.Notes, model.AgentTaskNote{ID: newNoteID(), Author: o.NoteAuthor, Text: o.NoteText, At: at})
+			x.Notes = append(x.Notes, model.AgentTaskNote{ID: model.NewUUID(), Author: o.NoteAuthor, Text: o.NoteText, At: at})
 		}
 		if err := st.UpdateAgentTask(org, x); err != nil {
 			return res, fmt.Errorf("%s:%w", x.ID, err)

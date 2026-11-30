@@ -1,0 +1,4 @@
+[
+ {"auth": "bearer", "baseURL": "https://site.example.com", "id": "site", "isProduction": false, "name": "Course site", "note": ""},
+ {"auth": "oauth", "baseURL": "https://gitlab.example.com", "id": "gitlab", "isProduction": true, "name": "GitLab", "note": ""}
+]

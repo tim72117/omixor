@@ -4,6 +4,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"omixor-core/cookie"
 	"strings"
 
 	"omixor-core/httperr"
@@ -24,7 +25,7 @@ const gitlabLoginCookie = "omixor_gitlab_login"
 
 func (a *API) gitlabCookie(value string, maxAge int) *http.Cookie {
 	secure := a.Svc.GitLab != nil && strings.HasPrefix(a.Svc.GitLab.Public, "https://")
-	return &http.Cookie{Name: gitlabLoginCookie, Value: value, Path: "/api/auth/gitlab", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure}
+	return cookie.New(gitlabLoginCookie, value, "/api/auth/gitlab", maxAge, cookie.Opts{SameSite: http.SameSiteLaxMode, Secure: secure})
 }
 
 func browserHeaders(w http.ResponseWriter) {

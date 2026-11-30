@@ -11,7 +11,8 @@ package server
 //   - 存放處是 PostgreSQL(core/store/pg.go):預設由守護服務自己啟動一個內建的 PostgreSQL(資料在 <資料夾>/pgdata,
 //     只聽 127.0.0.1,見 embeddedpg.go;第一次要下載 PostgreSQL 二進位檔),設了 OMIXOR_DATABASE_URL 就直接連那個資料庫、不啟動內建的。
 //     以前存在資料夾的 store.json(檔案版 store)已經拿掉,不會自動遷移,舊的 store.json 不會匯入(啟動時若有 store.json 而且還沒有 pgdata 會印警告)
-//   - 只有一個本機使用者(伺服器管理員),用本機的 token 連線;不接受 evoleap 登入
+//   - 啟動時確保有一個本機使用者(伺服器管理員),CLI 與 App 用本機的 token 連線;
+//     登入方式(evoleap、LDAP、GitLab)和 omixor-server 同一套設定與規則(logins.go 的 setupLogins),瀏覽器畫面一定要登入
 //   - 多了 /local/… 端點:App 同步組織清單、第一次把 App 原本的本機 JSON 匯入
 //
 // 環境變數(token 一律走環境變數,不放命令列,ps 看不到):
@@ -60,15 +61,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"omixor-core/config"
+	"omixor-core/consoleimport"
+	"omixor-core/fsutil"
 	"omixor-core/httperr"
 	"omixor-core/model"
+	"omixor-core/module"
 	"omixor-core/service"
 	"omixor-core/store"
 )
@@ -105,8 +108,10 @@ type Local struct {
 	// embedded 內建的 PostgreSQL(用 DatabaseURL 連外部資料庫時是 nil);Close 時關掉
 	embedded *EmbeddedPG
 	// cfg 這次執行用的設定(RunLocal 填上自己的對外網址;nil = config.Current())
-	cfg     *config.Config
-	tokenID string // 這次用的 token 的紀錄 id(獨立模式寫進 credentials.json)
+	cfg *config.Config
+	// stopModules 模組背景工作的停止函式(StartModules 設;Close 在關資料庫之前呼叫)
+	stopModules func()
+	tokenID     string // 這次用的 token 的紀錄 id(獨立模式寫進 credentials.json)
 	// regenerated 獨立模式:credentials.json 的 token 沒有有效紀錄(撤銷了等),這次換了一把新的
 	regenerated bool
 	impMu       sync.Mutex
@@ -137,6 +142,13 @@ func OpenLocal(cfg LocalConfig) (*Local, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
+	// 模組:先讀設定、檢查單行程模組(本機守護服務放行),資料庫打開後再跑遷移
+	if err := module.ConfigureAll(config.Current()); err != nil {
+		return nil, err
+	}
+	if err := module.RejectSingleProcess(DistLocal); err != nil {
+		return nil, err
+	}
 	dbURL := cfg.DatabaseURL
 	var emb *EmbeddedPG
 	if dbURL == "" {
@@ -157,7 +169,19 @@ func OpenLocal(cfg LocalConfig) (*Local, error) {
 		}
 		return nil, redactDBErr(dbURL, err) // 連線錯誤可能帶出連線網址/key=value 裡的密碼
 	}
+	mctx := cfg.Context
+	if mctx == nil {
+		mctx = context.Background()
+	}
+	if err := module.Migrate(mctx, st, log.Printf); err != nil {
+		st.Close()
+		if emb != nil {
+			_ = emb.Stop()
+		}
+		return nil, redactDBErr(dbURL, err)
+	}
 	l := &Local{Cfg: cfg, Store: st, Svc: &service.Service{Store: st}, embedded: emb}
+	l.Svc.DeleteOrgGuard = l.guardDeleteOrg
 	_ = os.Remove(l.importLogPath() + ".tmp") // 上次寫匯入紀錄寫到一半留下的暫存檔(資料夾已上鎖,不會有別人在寫)
 	if err := l.ensureUser(); err != nil {
 		_ = l.Close()
@@ -172,8 +196,17 @@ func OpenLocal(cfg LocalConfig) (*Local, error) {
 
 // Close 關掉資料庫連線,有內建的 PostgreSQL 就把它也關掉(等它把資料寫好)。要在 HTTP 停止之後呼叫;重複呼叫沒有作用
 func (l *Local) Close() error {
+	if l.stopModules != nil { // 模組背景工作要在關資料庫之前停(租約佔著連線池的連線)
+		l.stopModules()
+		l.stopModules = nil
+	}
 	l.Store.Close()
 	return l.embedded.Stop()
+}
+
+// StartModules 啟動模組的背景工作(HTTP 處理器準備好之後呼叫);Close 會先停它們再關資料庫。ctx 結束時模組也該收工
+func (l *Local) StartModules(ctx context.Context) {
+	l.stopModules = module.Start(ctx, l.Svc, l.Store)
 }
 
 // ensureUser 本機使用者(伺服器管理員)與這次的 token:
@@ -205,6 +238,7 @@ func (l *Local) ensureUser() error {
 		return fmt.Errorf("本機使用者 %s 的 actor 不可用:%w", u.Email, err)
 	}
 	l.user, l.actor = *u, ref
+	l.Svc.HostUserEmail = u.Email
 	toks, err := l.Store.ListTokens(time.Now())
 	if err != nil {
 		return err
@@ -317,11 +351,7 @@ type AppImport struct {
 }
 
 // AppChannels App 的 channels.json
-type AppChannels struct {
-	Channels []model.Channel        `json:"channels"`
-	Messages []model.ChannelMessage `json:"messages"`
-	Reads    []model.ChannelRead    `json:"reads"`
-}
+type AppChannels = consoleimport.Channels
 
 // ImportSection 一類資料的匯入結果
 type ImportSection struct {
@@ -364,32 +394,9 @@ func (l *Local) writeImportLog(lg importLog) error {
 	return writeFileSync(l.importLogPath(), b)
 }
 
-// writeFileSync 原子寫檔:同資料夾的暫存檔 → 寫入 → fsync → 改名 → fsync 資料夾
+// writeFileSync 原子寫檔(0600,內容與資料夾都 fsync):見 fsutil.WriteFileAtomic
 func writeFileSync(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(data)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(tmp, path)
-	}
-	if werr != nil {
-		_ = os.Remove(tmp) // 只清掉自己剛建的暫存檔
-		return werr
-	}
-	if d, err := os.Open(filepath.Dir(path)); err == nil {
-		_ = d.Sync() // 讓改名本身也落到磁碟;Windows 會回錯誤,不影響
-		_ = d.Close()
-	}
-	return nil
+	return fsutil.WriteFileAtomic(path, data, fsutil.Opts{Sync: true})
 }
 
 // ensureNodeMembers 組織鏈與頻道裡的 user:<x> 都要是組織成員(App 本機模式的人是 App 的人員 id,不一定是 email):
@@ -594,188 +601,61 @@ func (l *Local) importSteps(org string, in AppImport, p *model.Principal) []impo
 // importFault 測試用:模擬匯入做到一半出錯(正式執行是 nil)
 var importFault func(section string, n int) error
 
-// importChannels 頻道、訊息與已讀照原本的順序寫進 store(核心沒有頻道的匯入 API;編號由 store 重新指定,
-// App 的編號本來就從 1 連續,通常不變;已讀依新編號換算)。在批次裡執行(tx),整類同一個交易
+// importChannels 先把頻道裡的人加成成員,再用 consoleimport 的寫入(在批次裡執行,整類同一個交易)。
+// 「誰」的舊字串經寬鬆解析器 tx.ResolveLegacy 轉換(user:<x>、email、agent:<id>、mcp、本機別名、已刪角色、怪值都有對照;
+// 缺的 actor 與別名自動建立,同一個字串永遠同一個 actor)
 func (l *Local) importChannels(tx *store.PG, org string, in AppChannels) (int, error) {
 	if len(in.Channels) == 0 {
 		return 0, nil
 	}
-	cur, err := tx.ListChannels(org)
-	if err != nil {
+	if err := l.ensureNodeMembers(tx, org, in.People()); err != nil {
 		return 0, err
 	}
-	if len(cur) > 0 {
-		return 0, fmt.Errorf("%s 已經有 %d 個頻道;匯入只在第一次搬資料時用", org, len(cur))
+	w := consoleimport.ChannelWriter{Actor: func(raw string) (string, error) { return tx.ResolveLegacy(org, raw) }}
+	if importFault != nil {
+		w.BeforeMessage = func(done int) error { return importFault("channels", done) }
 	}
-	nodes := []string{}
-	for _, c := range in.Channels {
-		nodes = append(nodes, c.Members...)
-		nodes = append(nodes, c.CreatedBy)
-	}
-	for _, m := range in.Messages {
-		nodes = append(nodes, m.Author)
-	}
-	if err := l.ensureNodeMembers(tx, org, nodes); err != nil {
-		return 0, err
-	}
-	// 「誰」的欄位(成員、建立者、訊息作者、提及、已讀)都是 actor id:舊字串經寬鬆解析器 tx.ResolveLegacy 轉換
-	// (user:<x>、email、agent:<id>、mcp、本機別名、已刪角色、怪值都有對照;缺的 actor 與別名自動建立,同一個字串永遠同一個 actor)。
-	// 兩個舊字串可能對到同一個 actor(例如 user:tim 與 tim):成員、提及去重,已讀取最大的
-	memo := map[string]string{}
-	who := func(raw, emptyAs string) (string, error) {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			raw = emptyAs
-		}
-		if raw == "" {
-			return "", nil
-		}
-		if id, ok := memo[raw]; ok {
-			return id, nil
-		}
-		id, err := tx.ResolveLegacy(org, raw)
-		if err == nil {
-			memo[raw] = id
-		}
-		return id, err
-	}
-	whoList := func(raws []string) ([]string, error) {
-		out, seen := []string{}, map[string]bool{}
-		for _, r := range raws {
-			id, err := who(r, "")
-			if err != nil {
-				return nil, err
-			}
-			if id != "" && !seen[id] {
-				seen[id] = true
-				out = append(out, id)
-			}
-		}
-		return out, nil
-	}
-	chs := append([]model.Channel{}, in.Channels...)
-	sort.SliceStable(chs, func(i, j int) bool { return chs[i].Number() < chs[j].Number() })
-	ids := map[string]string{} // 舊頻道 id → 新的
-	for _, c := range chs {
-		old := c.ID
-		var err error
-		if c.Members, err = whoList(c.Members); err != nil {
-			return 0, err
-		}
-		if c.CreatedBy, err = who(c.CreatedBy, ""); err != nil {
-			return 0, err
-		}
-		if c.UpdatedAt.IsZero() {
-			c.UpdatedAt = c.CreatedAt
-		}
-		saved, err := tx.CreateChannel(org, c)
-		if err != nil {
-			return 0, err
-		}
-		ids[old] = saved.ID
-	}
-	byCh := map[string][]model.ChannelMessage{}
-	for _, m := range in.Messages {
-		byCh[m.ChannelID] = append(byCh[m.ChannelID], m)
-	}
-	nums := map[string]map[int]int{} // 舊頻道 id → 舊號碼 → 新號碼
-	for old, list := range byCh {
-		nid, ok := ids[old]
-		if !ok {
-			continue // 頻道不在了的訊息不搬
-		}
-		sort.SliceStable(list, func(i, j int) bool { return list[i].Number() < list[j].Number() })
-		nums[old] = map[int]int{}
-		for _, m := range list {
-			n := m.Number()
-			m.ChannelID = nid
-			var err error
-			if m.Mentions, err = whoList(m.Mentions); err != nil {
-				return 0, err
-			}
-			if m.Author, err = who(m.Author, "mcp"); err != nil { // 沒署名的當舊的 mcp(本機使用者或 sys_legacy_mcp)
-				return 0, err
-			}
-			if importFault != nil {
-				if err := importFault("channels", len(nums[old])); err != nil {
-					return 0, err
-				}
-			}
-			saved, err := tx.CreateChannelMessage(org, m)
-			if err != nil {
-				return 0, err
-			}
-			nums[old][n] = saved.Number()
-		}
-	}
-	type readKey struct{ ch, member string }
-	reads := map[readKey]model.ChannelRead{}
-	var readOrder []readKey
-	for _, r := range in.Reads {
-		nid, ok := ids[r.ChannelID]
-		if !ok {
-			continue
-		}
-		member, err := who(r.Member, "")
-		if err != nil {
-			return 0, err
-		}
-		if member == "" {
-			continue // 沒有成員的已讀沒有意義
-		}
-		last := 0 // 新號碼裡,原本號碼 <= lastRead 的最大值
-		for o, n := range nums[r.ChannelID] {
-			if o <= r.LastRead && n > last {
-				last = n
-			}
-		}
-		r.ChannelID, r.LastRead, r.Member = nid, last, member
-		k := readKey{nid, member}
-		if cur, ok := reads[k]; !ok {
-			readOrder = append(readOrder, k)
-			reads[k] = r
-		} else if r.LastRead > cur.LastRead {
-			reads[k] = r
-		}
-	}
-	for _, k := range readOrder {
-		if err := tx.SaveChannelRead(org, reads[k]); err != nil {
-			return 0, err
-		}
-	}
-	return len(chs), nil
+	return w.Write(tx, org, in)
 }
 
-// DeleteOrg 刪除守護服務裡這個組織的全部資料(service 的刪組織)與它的匯入紀錄。
-// 預設組織(OMIXOR_LOCAL_ORG)與最後一個組織不能刪:回傳 400 類的錯誤
+// DeleteOrg 刪除守護服務裡這個組織的全部資料(service 的刪組織)與它的匯入紀錄;限制見 guardDeleteOrg
 func (l *Local) DeleteOrg(org string) (int, error) {
+	if err := l.Svc.DeleteOrg(l.principal(), org); err != nil {
+		return service.Code(err), err
+	}
+	return 200, nil
+}
+
+// guardDeleteOrg 守護服務的刪組織規則(service.DeleteOrgGuard:/local/orgs、REST、CLI 都經過這裡):
+// 預設組織(OMIXOR_LOCAL_ORG)與最後一個組織不能刪(400 類的錯誤);刪掉之後清它的匯入紀錄
+func (l *Local) guardDeleteOrg(org string, del func() error) error {
 	l.impMu.Lock() // 和匯入互斥:不會刪到匯入一半的組織,也不會和匯入同時改 app-import.json
 	defer l.impMu.Unlock()
 	if _, err := l.Store.GetOrg(org); err != nil {
-		return 404, fmt.Errorf("找不到組織 %s", org)
+		return service.Fail(404, "找不到組織 %s", org)
 	}
 	if org == l.Cfg.Org {
-		return 400, fmt.Errorf("%s 是守護服務的預設組織(OMIXOR_LOCAL_ORG),不能刪除", org)
+		return service.Fail(400, "%s 是守護服務的預設組織(OMIXOR_LOCAL_ORG),不能刪除", org)
 	}
 	orgs, err := l.Store.ListOrgs()
 	if err != nil {
-		return 500, err
+		return err
 	}
 	if len(orgs) <= 1 {
-		return 400, fmt.Errorf("%s 是最後一個組織,不能刪除", org)
+		return service.Fail(400, "%s 是最後一個組織,不能刪除", org)
 	}
-	if err := l.Svc.DeleteOrg(l.principal(), org); err != nil {
-		return 500, err
+	if err := del(); err != nil {
+		return err
 	}
 	lg := l.readImportLog()
 	if _, ok := lg.Orgs[org]; ok {
 		delete(lg.Orgs, org)
 		if err := l.writeImportLog(lg); err != nil {
 			// 組織已經刪了;紀錄沒刪掉的話,之後同名組織重建時那幾類會被略過(不會讓舊資料回來)
-			return 500, fmt.Errorf("組織已刪除,但清除匯入紀錄失敗:%w", err)
+			return fmt.Errorf("組織已刪除,但清除匯入紀錄失敗:%w", err)
 		}
 	}
-	return 200, nil
+	return nil
 }
 
 // ---- HTTP ----
@@ -863,16 +743,13 @@ func writeLocal(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// loopbackAddr 只接受本機位址
+// loopbackAddr 只接受本機位址(host:port 的主機部分是 localhost、*.localhost、127.0.0.0/8、::1)
 func loopbackAddr(addr string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
 	}
-	if host == "localhost" {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if config.IsLoopbackGeneral(host) { // GENERAL 規則,見 core/config/loopback.go
 		return nil
 	}
 	return fmt.Errorf("本機守護服務只能聽 127.0.0.1(不是 %s)", addr)

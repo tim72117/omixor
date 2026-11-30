@@ -31,9 +31,9 @@ func TestOAuthAdminToolList(t *testing.T) {
 			}
 		}
 	}
-	// 讀寫授權:只有唯讀 ∪ 寫入(15 個寫入工具),沒有管理員工具;唯讀不變
+	// 讀寫授權:只有唯讀 ∪ 寫入(18 個寫入工具),沒有管理員工具;唯讀不變
 	rw := toolNames(t, u.writeUnified(u.oauthPrincipal(boss, false)))
-	if len(mcp.OAuthWriteTools) != 15 {
+	if len(mcp.OAuthWriteTools) != 18 {
 		t.Fatalf("寫入工具數 %d", len(mcp.OAuthWriteTools))
 	}
 	for n := range mcp.OAuthAdminTools {

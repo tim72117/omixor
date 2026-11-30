@@ -8,48 +8,24 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"omixor-core/ratelimit"
 )
 
-// 固定視窗的頻率限制(每個來源、整個入口各一個上限,視窗 1 分鐘;只有放行的請求才佔名額,所以 map 不會超過 totalMax 個)
-type rateWindow struct {
-	mu     sync.Mutex
-	window time.Time
-	per    map[string]int
-	all    int
-}
+// rateWindow 固定視窗的頻率限制(每個來源、整個入口各一個上限,視窗 1 分鐘);實作在 ratelimit.Window,這裡只留小寫的呼叫名稱
+type rateWindow struct{ w ratelimit.Window }
 
 func (r *rateWindow) allow(now time.Time, key string, perMax, totalMax int) bool {
-	_, ok := r.take(now, key, perMax, totalMax)
-	return ok
+	return r.w.Allow(now, key, perMax, totalMax)
 }
 
 // take 同 allow,另回這次記在哪個視窗(refund 用)
 func (r *rateWindow) take(now time.Time, key string, perMax, totalMax int) (time.Time, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.per == nil || now.Sub(r.window) >= time.Minute {
-		r.window, r.per, r.all = now, map[string]int{}, 0
-	}
-	if r.per[key] >= perMax || r.all >= totalMax {
-		return r.window, false
-	}
-	r.per[key]++
-	r.all++
-	return r.window, true
+	return r.w.Take(now, key, perMax, totalMax)
 }
 
 // refund 退回 take 佔的那一個名額;視窗已經換掉就不用退
-func (r *rateWindow) refund(window time.Time, key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.window.Equal(window) || r.per[key] <= 0 {
-		return
-	}
-	if r.per[key]--; r.per[key] == 0 {
-		delete(r.per, key)
-	}
-	r.all--
-}
+func (r *rateWindow) refund(window time.Time, key string) { r.w.Refund(window, key) }
 
 // LoginRate 宿主自己的登入入口用的一份限額(上限同 allowLogin,和其他入口分開計)。
 // 密碼驗證通過的那次會退回名額,只有沒通過的(含進行中的)佔名額。
@@ -99,6 +75,8 @@ func (r *LoginRate) forgive(key string) {
 type loginLimits struct {
 	pair, ldap, evoleap, gitlab, gitlabToken rateWindow
 	webStart, webCallback                    LoginRate // 網頁版登入的開始與回呼分開計,各自保留名額給沒失敗過的來源
+	webLDAP                                  LoginRate // 網頁版的 LDAP 帳密登入(web_ldap.go)
+	ldapSettings                             LoginRate // 網頁設定 LDAP 的測試登入(ldap_settings_save.go)
 }
 
 // allowLogin 登入類入口的限額(每個來源 LoginPerIP、每個入口 LoginTotal,預設 10 與 60,每分鐘);w 是該入口自己的視窗

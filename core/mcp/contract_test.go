@@ -23,7 +23,7 @@ func TestToolResultContract(t *testing.T) {
 	// 一定要成功的代表呼叫(其餘工具在這個測試環境只驗證形狀,不要求成功)
 	mustOK := map[string]map[string]any{
 		"orgs": {}, "issues": {}, "agents": {}, "projects": {}, "channels": {}, "cabinet": {}, "docs": {},
-		"chain": {}, "incidents": {}, "agent_tasks": {}, "issue_create": {"title": "另一個"},
+		"chain": {}, "incidents": {}, "agent_tasks": {}, "issue_create": {"title": "另一個"}, "activity": {}, "activity_post": {"text": "合約測試"},
 		"issues:id": {"id": issueID},
 	}
 	listed := map[string]bool{}

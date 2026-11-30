@@ -23,6 +23,15 @@ type HostTool struct {
 	Tier ToolTier
 }
 
+// hostToolList 宿主工具的 Tool 部分(ModuleTools 用來比對名稱)
+func hostToolList(l []HostTool) []Tool {
+	out := make([]Tool, len(l))
+	for i, t := range l {
+		out[i] = t.Tool
+	}
+	return out
+}
+
 // hostToolsInstructions 有掛宿主工具時附在統一入口說明後面(給 LLM 看,英文)
 const hostToolsInstructions = " This server also exposes host-specific tools over OAuth only; each follows the same grant levels (read, read-write, organization-admin) and still requires org. " +
 	"Some of them work only in the server's system working organization or only for the host's administrators, and say so when refused."

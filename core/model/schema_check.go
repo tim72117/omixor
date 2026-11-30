@@ -11,8 +11,9 @@ type SchemaReport struct {
 	SchemaVersion   int                `json:"schemaVersion"`   // 資料庫目前記錄的最大結構版本(沒有版本表 = 0)
 	ExpectedVersion int                `json:"expectedVersion"` // 這版程式已知的最大結構版本;SchemaVersion 比它小 = 還有結構異動沒套用(OK 為 false)
 	Tables          []SchemaTableCheck `json:"tables"`
-	MissingTables   []string           `json:"missingTables"` // golden 有、資料庫沒有
-	OrphanTables    []string           `json:"orphanTables"`  // 資料庫有、golden 沒有(遺留表)
+	MissingTables   []string           `json:"missingTables"`      // golden 有、資料庫沒有
+	OrphanTables    []string           `json:"orphanTables"`       // 資料庫有、golden 沒有(遺留表)
+	Warnings        []string           `json:"warnings,omitempty"` // 不影響 OK 的提醒(例如已不在程式裡的模組還留著資料表)
 }
 
 // SchemaTableCheck 是單一資料表的比對結果(只列 golden 有、資料庫也有的表)。

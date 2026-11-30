@@ -1,14 +1,14 @@
 package service_test
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
 
 	"omixor-core/ldapauth"
+	"omixor-core/ldapauth/ldaptest"
 	"omixor-core/model"
+	"omixor-core/pkce"
 	"omixor-core/service"
 	"omixor-core/store"
 	"omixor-core/storetest"
@@ -16,7 +16,7 @@ import (
 
 // recheckDir 可以重新確認的假目錄:recheck 非 nil 就回那個錯誤
 type recheckDir struct {
-	fakeDirectory
+	ldaptest.Directory
 	can     bool
 	recheck error
 }
@@ -65,8 +65,7 @@ func newLDAPOAuthEnv(t *testing.T, can bool) *ldapOAuthEnv {
 
 func (e *ldapOAuthEnv) connect() *service.OAuthTokenResponse {
 	e.t.Helper()
-	sum := sha256.Sum256([]byte(lVerifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	challenge := pkce.Challenge(lVerifier)
 	chk, err := e.svc.CheckOAuthAuthorize(service.OAuthAuthRequest{ClientID: e.cid, RedirectURI: lCallback, ResponseType: "code",
 		CodeChallenge: challenge, CodeChallengeMethod: "S256", Resources: []string{lPublic + "/mcp"}, Account: true})
 	if err != nil {

@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +13,8 @@ import (
 	"omixor-core/config"
 	"omixor-core/mcp"
 	"omixor-core/model"
+	"omixor-core/module"
+	"omixor-core/pkce"
 	"omixor-core/service"
 	"omixor-core/storetest"
 )
@@ -38,9 +38,15 @@ type oaHTTP struct {
 	consentCookie string
 }
 
-func newOAHTTP(t *testing.T) *oaHTTP {
+func newOAHTTP(t *testing.T) *oaHTTP { return newOAHTTPAt(t, tPublic) }
+
+// newOAHTTPAt 同 newOAHTTP,對外網址自訂(要真的開 http 伺服器的測試用);組織 o(boss 是管理員)、p(沒有成員)
+func newOAHTTPAt(t *testing.T, public string) *oaHTTP {
 	t.Helper()
 	st := storetest.NewWithOrg(t, "o")
+	if err := st.CreateOrg(model.Org{ID: "p", Name: "p", CreatedAt: model.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	svc := &service.Service{Store: st, TTL: 90 * 24 * time.Hour, LoginPerIP: 1000, LoginTotal: 1000, OAuthRegPerIP: 1000, OAuthRegTotal: 1000,
 		Now: func() time.Time { return now }}
@@ -51,7 +57,7 @@ func newOAHTTP(t *testing.T) *oaHTTP {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.LoadFrom(envMap(map[string]string{"OMIXOR_PUBLIC_URL": tPublic}), config.Server)
+	cfg := config.LoadFrom(envMap(map[string]string{"OMIXOR_PUBLIC_URL": public}), config.Server)
 	return &oaHTTP{t: t, svc: svc, h: HandlerWith(svc, cfg), now: &now, p: p}
 }
 
@@ -102,8 +108,7 @@ func (o *oaHTTP) register() string {
 }
 
 func challenge() string {
-	h := sha256.Sum256([]byte(tVerifier))
-	return base64.RawURLEncoding.EncodeToString(h[:])
+	return pkce.Challenge(tVerifier)
 }
 
 func authQuery(client string, extra ...string) string {
@@ -348,7 +353,7 @@ func TestOAuthFullFlowAndReadOnlyMCP(t *testing.T) {
 		t.Fatal("唯讀工具要列出", tools)
 	}
 	for name := range tools {
-		if ct, ok := modelTool(name); !ok || !ct.ReadOnly {
+		if !readOnlyListed(name) {
 			t.Fatalf("tools/list 列出了非唯讀工具 %s", name)
 		}
 	}
@@ -448,6 +453,15 @@ func TestOAuthFullFlowAndReadOnlyMCP(t *testing.T) {
 	if res := o.rpc("omx_mac", "tools/call", map[string]any{"name": "issue_create", "arguments": map[string]any{"title": "我自己建的"}})["result"].(map[string]any); res["isError"] == true {
 		t.Fatal(res)
 	}
+}
+
+// readOnlyListed 唯讀授權可以列的工具:核心登記為唯讀的工具,或編進來的模組明確標 ReadOnly 的工具(如 integrations 的 github*、gitlab*、gcp*)
+func readOnlyListed(name string) bool {
+	if ct, ok := modelTool(name); ok {
+		return ct.ReadOnly
+	}
+	mt, ok := module.ToolByName(name)
+	return ok && mt.ReadOnly
 }
 
 func modelTool(name string) (model.CoreTool, bool) { return model.CoreToolByName(name) }

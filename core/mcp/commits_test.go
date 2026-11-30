@@ -10,12 +10,11 @@ import (
 	"omixor-core/model"
 	"omixor-core/service"
 	"omixor-core/storetest"
+	"omixor-core/testutil"
 )
 
 // commits 工具(ISS-69 phase 1):commits_report、commits、issue_commit_link / issue_commit_unlink。
 // 回報的精簡結果、查詢、連結、issues(id) 附 commits;錯誤訊息是英文;OAuth 讀寫仍被拒;角色端點與執行者端點沒有這些工具。
-
-func sha40(c byte) string { return strings.Repeat(string(c), 40) }
 
 func commitEnv(t *testing.T) (admin http.Handler, svc *service.Service, issueKey string) {
 	t.Helper()
@@ -44,9 +43,9 @@ func TestCommitTools(t *testing.T) {
 
 	// 回報:精簡結果 {reported, created, linked[], unmatched[]}
 	r := ok(t, admin, "", "commits_report", map[string]any{"repo": "GitHub:acme/app", "source": "ci", "commits": []any{
-		map[string]any{"sha": sha40('a'), "subject": "Fixes " + k + ": login crash", "body": "details", "author_name": "Amy",
-			"authored_at": "2026-01-02T03:04:05Z", "parents": []any{sha40('0')}, "branch": "main"},
-		map[string]any{"sha": sha40('b'), "subject": "typo ISS-999 and " + k},
+		map[string]any{"sha": testutil.Sha40('a'), "subject": "Fixes " + k + ": login crash", "body": "details", "author_name": "Amy",
+			"authored_at": "2026-01-02T03:04:05Z", "parents": []any{testutil.Sha40('0')}, "branch": "main"},
+		map[string]any{"sha": testutil.Sha40('b'), "subject": "typo ISS-999 and " + k},
 	}})
 	if r["reported"] != 2.0 || r["created"] != 2.0 {
 		t.Fatal(r)
@@ -62,7 +61,7 @@ func TestCommitTools(t *testing.T) {
 		t.Fatalf("結果只有 reported、created、linked、unmatched:%v", r)
 	}
 	// 重送冪等
-	r = ok(t, admin, "", "commits_report", map[string]any{"repo": "github:acme/app", "commits": []any{map[string]any{"sha": sha40('a'), "subject": "Fixes " + k + ": login crash"}}})
+	r = ok(t, admin, "", "commits_report", map[string]any{"repo": "github:acme/app", "commits": []any{map[string]any{"sha": testutil.Sha40('a'), "subject": "Fixes " + k + ": login crash"}}})
 	if r["created"] != 0.0 || len(r["linked"].([]any)) != 0 {
 		t.Fatal(r)
 	}
@@ -75,7 +74,7 @@ func TestCommitTools(t *testing.T) {
 	}
 	c := cs[0].(map[string]any)
 	iss := c["issues"].([]any)
-	if c["sha"] != sha40('a') || c["sha7"] != "aaaaaaa" || c["body"] != "details" || c["author"] != "Amy" || c["verified"] != false || c["repo"] != "github:acme/app" ||
+	if c["sha"] != testutil.Sha40('a') || c["sha7"] != "aaaaaaa" || c["body"] != "details" || c["author"] != "Amy" || c["verified"] != false || c["repo"] != "github:acme/app" ||
 		c["authoredAt"] != "2026-01-02T03:04:05Z" || len(iss) != 1 || iss[0].(map[string]any)["kind"] != "fixes" {
 		t.Fatal(c)
 	}
@@ -91,7 +90,7 @@ func TestCommitTools(t *testing.T) {
 	}
 
 	// 手動連結 / 取消(sha 前綴可取消)
-	l := ok(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "acme/app", "sha": sha40('c'), "kind": "found_in", "note": "seen in v1"})
+	l := ok(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "acme/app", "sha": testutil.Sha40('c'), "kind": "found_in", "note": "seen in v1"})
 	if l["kind"] != "found_in" || l["origin"] != "manual" || l["issue"] != k || l["note"] != "seen in v1" || l["sha7"] != "ccccccc" {
 		t.Fatal(l)
 	}
@@ -123,13 +122,13 @@ func TestCommitTools(t *testing.T) {
 
 func TestCommitToolErrorsAreEnglish(t *testing.T) {
 	admin, _, k := commitEnv(t)
-	good := []any{map[string]any{"sha": sha40('a'), "subject": "x"}}
+	good := []any{map[string]any{"sha": testutil.Sha40('a'), "subject": "x"}}
 	fails(t, admin, "", "commits_report", map[string]any{"commits": good}, "Missing parameter repo")
 	for name, args := range map[string]map[string]any{
 		"bad repo":       {"repo": "a b", "commits": good},
 		"empty commits":  {"repo": "a/b", "commits": []any{}},
 		"short sha":      {"repo": "a/b", "commits": []any{map[string]any{"sha": "abc", "subject": "x"}}},
-		"bad time":       {"repo": "a/b", "commits": []any{map[string]any{"sha": sha40('a'), "subject": "x", "authored_at": "yesterday"}}},
+		"bad time":       {"repo": "a/b", "commits": []any{map[string]any{"sha": testutil.Sha40('a'), "subject": "x", "authored_at": "yesterday"}}},
 		"not an object":  {"repo": "a/b", "commits": []any{"x"}},
 		"unknown source": {"repo": "a/b", "source": "evil", "commits": good},
 	} {
@@ -140,7 +139,7 @@ func TestCommitToolErrorsAreEnglish(t *testing.T) {
 	}
 	var many []any
 	for range 101 {
-		many = append(many, map[string]any{"sha": sha40('a'), "subject": "x"})
+		many = append(many, map[string]any{"sha": testutil.Sha40('a'), "subject": "x"})
 	}
 	if _, e := call(t, admin, "", "commits_report", map[string]any{"repo": "a/b", "commits": many}); !strings.Contains(e, "at most 100") {
 		t.Fatal(e)
@@ -151,13 +150,13 @@ func TestCommitToolErrorsAreEnglish(t *testing.T) {
 	if _, e := call(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "a/b", "sha": "abc"}); !strings.Contains(e, "40-character") {
 		t.Fatal(e)
 	}
-	if _, e := call(t, admin, "", "issue_commit_link", map[string]any{"issue": "ISS-404", "repo": "a/b", "sha": sha40('a')}); !strings.Contains(e, "Not found: issue ISS-404") {
+	if _, e := call(t, admin, "", "issue_commit_link", map[string]any{"issue": "ISS-404", "repo": "a/b", "sha": testutil.Sha40('a')}); !strings.Contains(e, "Not found: issue ISS-404") {
 		t.Fatal(e)
 	}
-	if _, e := call(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "a/b", "sha": sha40('a'), "kind": "weird"}); e == "" {
+	if _, e := call(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "a/b", "sha": testutil.Sha40('a'), "kind": "weird"}); e == "" {
 		t.Fatal("kind 要驗證")
 	}
-	if _, e := call(t, admin, "", "issue_commit_unlink", map[string]any{"issue": k, "repo": "a/b", "sha": sha40('a')}); !strings.Contains(e, "Not found") {
+	if _, e := call(t, admin, "", "issue_commit_unlink", map[string]any{"issue": k, "repo": "a/b", "sha": testutil.Sha40('a')}); !strings.Contains(e, "Not found") {
 		t.Fatal(e)
 	}
 }
@@ -193,7 +192,7 @@ func TestCommitToolsNotOnAgentOrWorkerEndpoints(t *testing.T) {
 		if names[n] {
 			t.Errorf("角色端點不該列 %s", n)
 		}
-		w := rpcPost(role, rpcReq(1, n, map[string]any{"repo": "a/b", "issue": k, "sha": sha40('a'), "commits": []any{}}), auth)
+		w := rpcPost(role, rpcReq(1, n, map[string]any{"repo": "a/b", "issue": k, "sha": testutil.Sha40('a'), "commits": []any{}}), auth)
 		if !strings.Contains(w.Body.String(), "-32602") {
 			t.Errorf("角色端點呼叫 %s 要被拒:%s", n, w.Body.String())
 		}
@@ -212,7 +211,7 @@ func TestCommitToolsNotOnAgentOrWorkerEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ReportCommits(cred, "lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: sha40('a'), Subject: "x"}}}); service.Code(err) != 403 {
+	if _, err := svc.ReportCommits(cred, "lab", service.CommitReport{Repo: "a/b", Commits: []service.CommitInput{{SHA: testutil.Sha40('a'), Subject: "x"}}}); service.Code(err) != 403 {
 		t.Fatal(err)
 	}
 }
@@ -228,7 +227,7 @@ func TestCommitToolsOAuth(t *testing.T) {
 	if !mcp.ReadOnlyTools["commits"] || mcp.ReadOnlyTools["commits_report"] || mcp.OAuthWriteTools["commits_report"] || mcp.OAuthWriteTools["issue_commit_link"] || mcp.OAuthWriteTools["issue_commit_unlink"] {
 		t.Fatal("白名單不對")
 	}
-	args := map[string]any{"org": "lab", "repo": "a/b", "issue": "ISS-1", "sha": sha40('a'), "commits": []any{map[string]any{"sha": sha40('a'), "subject": "x"}}}
+	args := map[string]any{"org": "lab", "repo": "a/b", "issue": "ISS-1", "sha": testutil.Sha40('a'), "commits": []any{map[string]any{"sha": testutil.Sha40('a'), "subject": "x"}}}
 	for _, tool := range []string{"commits_report", "issue_commit_link", "issue_commit_unlink"} {
 		if r := callRes(t, ro, tool, args); !r.isErr || !strings.Contains(r.all(), mcp.ReadOnlyMessage) {
 			t.Fatalf("唯讀連線 %s 要被擋:%v", tool, r.all())
@@ -238,7 +237,7 @@ func TestCommitToolsOAuth(t *testing.T) {
 		}
 	}
 	// 沒有寫入
-	if r := callRes(t, u.unified, "commits", map[string]any{"org": "lab"}); r.isErr || strings.Contains(r.all(), sha40('a')) {
+	if r := callRes(t, u.unified, "commits", map[string]any{"org": "lab"}); r.isErr || strings.Contains(r.all(), testutil.Sha40('a')) {
 		t.Fatal(r.all())
 	}
 }
@@ -248,7 +247,7 @@ func TestCommitToolLimitErrorsAreEnglish(t *testing.T) {
 	admin, svc, k := commitEnv(t)
 	boss := &model.Principal{User: model.User{ID: "u1", Email: "boss@x", Role: "member"}}
 	for _, repo := range []string{"github:x/y", "gitlab:x/y"} {
-		ok(t, admin, "", "commits_report", map[string]any{"repo": repo, "commits": []any{map[string]any{"sha": sha40('a'), "subject": "s"}}})
+		ok(t, admin, "", "commits_report", map[string]any{"repo": repo, "commits": []any{map[string]any{"sha": testutil.Sha40('a'), "subject": "s"}}})
 	}
 	_, e := call(t, admin, "", "commits", map[string]any{"repo": "x/y"})
 	if !strings.Contains(e, "github:x/y") || !strings.Contains(e, "gitlab:x/y") || !strings.Contains(e, "prefix") || hasCJK(e) {
@@ -263,19 +262,19 @@ func TestCommitToolLimitErrorsAreEnglish(t *testing.T) {
 			t.Fatal(i, err)
 		}
 	}
-	_, e = call(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "a/b", "sha": sha40('e')})
+	_, e = call(t, admin, "", "issue_commit_link", map[string]any{"issue": k, "repo": "a/b", "sha": testutil.Sha40('e')})
 	if !strings.Contains(e, "unreported commit references") || !strings.Contains(e, "commits_report") || hasCJK(e) {
 		t.Fatal(e)
 	}
 
 	// 回報次數用完 → 429(英文、有重試提示)。已用掉 1 次(上面兩次回報),再補到上限
 	for i := 0; i < model.CommitReportMaxCalls; i++ {
-		_, err := svc.ReportCommits(boss, "lab", service.CommitReport{Repo: "c/d", Commits: []service.CommitInput{{SHA: sha40('c'), Subject: "x"}}})
+		_, err := svc.ReportCommits(boss, "lab", service.CommitReport{Repo: "c/d", Commits: []service.CommitInput{{SHA: testutil.Sha40('c'), Subject: "x"}}})
 		if err != nil {
 			break
 		}
 	}
-	_, e = call(t, admin, "", "commits_report", map[string]any{"repo": "c/d", "commits": []any{map[string]any{"sha": sha40('c'), "subject": "x"}}})
+	_, e = call(t, admin, "", "commits_report", map[string]any{"repo": "c/d", "commits": []any{map[string]any{"sha": testutil.Sha40('c'), "subject": "x"}}})
 	if !strings.Contains(e, "Rate limited") || !strings.Contains(e, "retry in about") || hasCJK(e) {
 		t.Fatal(e)
 	}

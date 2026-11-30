@@ -56,7 +56,8 @@ func TestFeatureCatalog(t *testing.T) {
 			}
 		}
 	}
-	// 正式版的頁面:有分頁的話,至少一個分頁也在正式版(不然正式版的頁面是空的)
+	// 正式版的頁面:有分頁的話,至少一個分頁也在正式版;沒有的(例如只有核心時的 pipelines、monitoring,
+	// 它們的正式版分頁在外掛)頁面必須被判定為關閉,不能留下空頁面。完整組合的檢查在 core/modules/catalog_test.go
 	for _, p := range Features {
 		if p.Parent != "" || p.Edition != EditionStable {
 			continue
@@ -68,8 +69,8 @@ func TestFeatureCatalog(t *testing.T) {
 				stableChild = stableChild || c.Edition == EditionStable
 			}
 		}
-		if hasChild && !stableChild {
-			t.Fatalf("正式版的頁面 %s 要有正式版的分頁", p.Key)
+		if hasChild && !stableChild && (OrgSystemSettings{}).Enabled(ServerFeatures{}, p.Key) {
+			t.Fatalf("正式版的頁面 %s 沒有正式版的分頁,預設要是關的(不能有空頁面)", p.Key)
 		}
 	}
 	if f, _ := FeatureByKey("familyAssistant"); f.Edition != EditionDev {
@@ -109,7 +110,7 @@ func TestFeatureEnabled(t *testing.T) {
 		t.Fatal("頁面關了分頁不顯示(分頁自己的開關不變)")
 	}
 	s.Features["development"] = true
-	s.Features["pipelines.voice"] = false
+	s.Features["pipelines.runs"] = false
 	if s.Enabled(srv, "pipelines") {
 		t.Fatal("分頁全關時頁面也不顯示")
 	}
@@ -119,7 +120,7 @@ func TestFeatureEnabled(t *testing.T) {
 	}
 	// 系統層用預設(實驗分頁不開放):組織存著開也不生效,也不算頁面的分頁
 	def := ServerFeatures{}
-	if s.Enabled(def, "pipelines") || s.Enabled(def, "pipelines.runs") || s.Own(def, "pipelines.runs") {
+	if s.Enabled(def, "pipelines.runs") || s.Own(def, "pipelines.runs") {
 		t.Fatal("系統層沒開放的分頁存著開也不生效")
 	}
 	if !s.Features["pipelines.runs"] {
@@ -128,11 +129,11 @@ func TestFeatureEnabled(t *testing.T) {
 	if !s.Enabled(srv, "channels") {
 		t.Fatal("沒有分頁的頁面")
 	}
-	// 頁面的分頁系統層全部沒開放:頁面自己開著就顯示(就像以前沒編進去的分頁不算)
-	off := ServerFeatures{Features: map[string]bool{"pipelines.voice": false}}
+	// 頁面的分頁全部沒開放(系統層關掉):頁面不顯示,不會留下空頁面;沒有分頁的頁面不受影響
+	off := ServerFeatures{Features: map[string]bool{"pipelines.runs": false, "pipelines.deployments": false, "pipelines.environments": false, "pipelines.voice": false}}
 	s2 := OrgSystemSettings{Features: map[string]bool{}}
-	if !s2.Enabled(off, "pipelines") || s2.Enabled(off, "pipelines.voice") {
-		t.Fatal("系統層沒開放的分頁不算頁面的分頁")
+	if s2.Enabled(off, "pipelines") || s2.Enabled(off, "pipelines.runs") || !s2.Enabled(off, "channels") {
+		t.Fatal("分頁在系統層全部沒開放時,頁面也不顯示")
 	}
 	// 系統層關掉頁面:頁面與分頁都不可用
 	off = ServerFeatures{Features: map[string]bool{"incidents": false}}
@@ -202,6 +203,63 @@ func TestLegacyFeatureKeys(t *testing.T) {
 	for old := range LegacyFeatureKeys {
 		if _, ok := FeatureByKey(old); ok {
 			t.Fatal("退場的 key 不該再登記:", old)
+		}
+	}
+}
+
+// 空頁面規則:有登記分頁的頁面,至少要有一個分頁實際開著(系統層開放 && 組織層開)才算開;
+// 不看建置組合:分頁一個都沒有開放(例如只有核心、分頁都在外掛)時,頁面一律關
+func TestPageNeedsEnabledTab(t *testing.T) {
+	for _, p := range Features {
+		if p.Parent != "" {
+			continue
+		}
+		tabs := 0
+		for _, c := range Features {
+			if c.Parent == p.Key {
+				tabs++
+			}
+		}
+		if tabs == 0 {
+			continue
+		}
+		// 系統層預設 + 組織預設:頁面開 <=> 有分頁實際開著
+		srv, org := ServerFeatures{}, OrgSystemSettings{}
+		anyOn := false
+		for _, c := range Features {
+			anyOn = anyOn || (c.Parent == p.Key && org.Enabled(srv, c.Key))
+		}
+		if got := org.Enabled(srv, p.Key); got != anyOn {
+			t.Fatalf("%s:頁面 %v 但分頁有開 = %v", p.Key, got, anyOn)
+		}
+		// 系統層全部開放、組織把分頁全關:頁面關
+		all, off := allOn(), OrgSystemSettings{Features: map[string]bool{}}
+		for _, c := range Features {
+			if c.Parent == p.Key {
+				off.Features[c.Key] = false
+			}
+		}
+		if off.Enabled(all, p.Key) {
+			t.Fatalf("%s 的分頁全關時頁面要關", p.Key)
+		}
+		// 組織打開任一個系統層開放的分頁,頁面就開
+		for _, c := range Features {
+			if c.Parent == p.Key {
+				off.Features[c.Key] = true
+				if !off.Enabled(all, p.Key) || !off.Enabled(all, c.Key) {
+					t.Fatalf("%s 開著時頁面 %s 要開", c.Key, p.Key)
+				}
+				break
+			}
+		}
+	}
+	// 只有核心(pipelines.voice、monitoring.visitors 都不存在)時:頁面關著,即使系統層全開放也沒有穩定分頁讓它預設打開
+	for _, k := range []string{"pipelines", "monitoring"} {
+		if _, ok := FeatureByKey(k + map[string]string{"pipelines": ".voice", "monitoring": ".visitors"}[k]); ok {
+			continue // 外掛編進來了:完整組合由 core/modules/catalog_test.go 檢查
+		}
+		if (OrgSystemSettings{}).Enabled(ServerFeatures{}, k) || (OrgSystemSettings{}).Enabled(allOn(), k) {
+			t.Fatalf("只有核心時 %s 不該是開的(預設只有實驗分頁)", k)
 		}
 	}
 }

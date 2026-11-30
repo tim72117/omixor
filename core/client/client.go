@@ -154,6 +154,13 @@ func (c *Client) LoginWithEvoleap(evoToken, device string) (*service.LoginResult
 	return &r, err
 }
 
+// LoginWithLDAP 用目錄帳號密碼換 omixor token(伺服器有啟用 LDAP 才行)。密碼只放在這個請求的內容裡
+func (c *Client) LoginWithLDAP(username, password, device string) (*service.LoginResult, error) {
+	var r service.LoginResult
+	err := c.Do("POST", "/api/auth/ldap", map[string]any{"username": username, "password": password, "device": device}, &r)
+	return &r, err
+}
+
 type Me struct {
 	User  model.User  `json:"user"`
 	Token model.Token `json:"token"`

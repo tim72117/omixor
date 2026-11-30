@@ -4,6 +4,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -150,19 +151,32 @@ func authed(srv string) (*client.Client, error) {
 	return cl, nil
 }
 
-// runLogin omixor login:預設用 evoleap,--gitlab 用伺服器的自建 GitLab
-func runLogin(out io.Writer, srv, device, evo, console string, gitlab bool) error {
-	dev := device
+// loginOpts omixor login 的選項
+type loginOpts struct {
+	Device, Evoleap, Console string
+	GitLab, LDAP             bool
+	Username                 string // --ldap 的帳號(沒給就問)
+}
+
+// runLogin omixor login:預設用 evoleap,--gitlab 用伺服器的自建 GitLab,--ldap 用目錄帳號密碼
+func runLogin(out io.Writer, srv string, o loginOpts) error {
+	if o.GitLab && o.LDAP {
+		return errors.New("--gitlab 和 --ldap 只能擇一")
+	}
+	dev := o.Device
 	if dev == "" {
 		h, _ := os.Hostname()
 		dev = "omixor CLI(" + strings.TrimSuffix(h, ".local") + ")"
 	}
 	var res *service.LoginResult
 	var err error
-	if gitlab {
+	switch {
+	case o.LDAP:
+		res, err = ldapLogin(out, srv, dev, o.Username)
+	case o.GitLab:
 		res, err = gitlabLogin(out, srv, dev)
-	} else {
-		res, err = evoleapLogin(out, srv, dev, evo, console)
+	default:
+		res, err = evoleapLogin(out, srv, dev, o.Evoleap, o.Console)
 	}
 	if err != nil {
 		return err
@@ -179,6 +193,30 @@ func runLogin(out io.Writer, srv, device, evo, console string, gitlab bool) erro
 	}
 	fmt.Fprintf(out, "已登入 %s(%s,%s;%s)\n", srv, res.User.Email, res.User.Role, exp)
 	return nil
+}
+
+func ldapLogin(out io.Writer, srv, dev, username string) (*service.LoginResult, error) {
+	if u, err := url.Parse(srv); err == nil && u.Scheme == "http" && !config.IsLoopbackHost(u.Hostname()) {
+		fmt.Fprintln(out, "警告:這台伺服器用 http,密碼會在網路上明碼傳送")
+	}
+	var err error
+	if username == "" {
+		if username, err = prompt(out, "帳號:"); err != nil {
+			return nil, err
+		}
+	}
+	password, err := promptSecret(out, "密碼:")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(username) == "" || password == "" {
+		return nil, errors.New("帳號和密碼都要給")
+	}
+	res, err := client.New(srv).LoginWithLDAP(strings.TrimSpace(username), password, dev)
+	if err != nil {
+		return nil, fmt.Errorf("omixor 拒絕登入:%v", err)
+	}
+	return res, nil
 }
 
 func evoleapLogin(out io.Writer, srv, dev, evo, console string) (*service.LoginResult, error) {
@@ -223,4 +261,12 @@ func runLogout(out io.Writer, srvSel string) error {
 	}
 	fmt.Fprintln(out, "已登出")
 	return nil
+}
+
+// Authed 給其他程式(例如 omixor-runner)用:和 omixor CLI 同一套登入資料與選伺服器的規則
+// (srv 空白 = OMIXOR_SERVER > 上次登入的 > 正式站),回傳帶 token 的用戶端與實際連的伺服器網址;還沒登入回錯誤
+func Authed(srv string) (*client.Client, string, error) {
+	srv = pickServer(srv)
+	cl, err := authed(srv)
+	return cl, srv, err
 }

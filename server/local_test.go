@@ -10,6 +10,7 @@ import (
 
 	"omixor-core/model"
 	"omixor-core/service"
+	"omixor-core/testutil"
 )
 
 const testTok = "omx_test-token-0123456789abcdefghij"
@@ -79,7 +80,7 @@ func TestLocalOpenAndReopen(t *testing.T) {
 	}
 }
 
-func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+func mustJSON(v any) string { return string(testutil.MustJSON(v)) }
 
 // 匯入 App 的本機資料:只匯入一次;頻道與組織鏈的 user 節點補成組織成員
 func TestLocalImport(t *testing.T) {
@@ -168,5 +169,22 @@ func TestLockDir(t *testing.T) {
 	defer f.Close()
 	if _, err := lockDir(dir); err == nil {
 		t.Fatal("第二個要被擋")
+	}
+}
+
+// loopbackAddr(GENERAL:監聽位址只能是本機;統一後 LOCALHOST、*.localhost、尾端的點也算)的判定表;輸入是「主機:埠」
+func TestLoopbackAddrTable(t *testing.T) {
+	for _, c := range []struct {
+		addr string
+		want bool
+	}{
+		{"localhost:1", true}, {"LOCALHOST:1", true}, {"foo.localhost:1", true},
+		{"127.0.0.1:1", true}, {"127.0.0.2:1", true}, {"127.255.255.255:1", true},
+		{"[::1]:1", true}, {"::1:1", false}, {"0.0.0.0:1", false}, {"localhost.:1", true},
+		{"127.example.com:1", false}, {"10.0.0.1:1", false}, {":1", false}, {"localhost", false},
+	} {
+		if got := loopbackAddr(c.addr) == nil; got != c.want {
+			t.Errorf("loopbackAddr(%q) ok = %v, want %v", c.addr, got, c.want)
+		}
 	}
 }

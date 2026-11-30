@@ -1,14 +1,13 @@
 package service_test
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"omixor-core/model"
+	"omixor-core/pkce"
 	"omixor-core/service"
 	"omixor-core/storetest"
 )
@@ -20,8 +19,7 @@ const (
 )
 
 func oaChallenge(v string) string {
-	h := sha256.Sum256([]byte(v))
-	return base64.RawURLEncoding.EncodeToString(h[:])
+	return pkce.Challenge(v)
 }
 
 type oauthEnv struct {

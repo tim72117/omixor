@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"omixor-core/config"
 )
 
 // 傳輸和 Swift 版的 MCPServer 一樣:Streamable HTTP 的最小實作。
@@ -85,15 +87,11 @@ func text(w http.ResponseWriter, status int, msg string) {
 	_, _ = io.WriteString(w, msg)
 }
 
-// IsLocalOrigin 同 Swift:host 是 localhost、127.0.0.1、::1
+// IsLocalOrigin Origin 標頭的主機是不是本機(GENERAL 規則,見 config/loopback.go:localhost、*.localhost、127.0.0.0/8、::1)
 func IsLocalOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil {
 		return false
 	}
-	switch strings.ToLower(u.Hostname()) {
-	case "localhost", "127.0.0.1", "::1", "[::1]":
-		return true
-	}
-	return false
+	return config.IsLoopbackGeneral(u.Hostname())
 }

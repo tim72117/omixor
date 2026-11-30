@@ -15,12 +15,14 @@ python3 -m http.server 8000
 
 需要能連到 `cdn.jsdelivr.net`（只有 three.js 本身從 CDN 載入）。import map 帶 `integrity`（SRI，sha384，共 6 個模組）；升級 three 版本時改 index.html 的版本號後執行 `node tools/gen-sri.mjs --write` 重算，再跑 `node test/sri_test.mjs`。
 
-### 由 omixor console 提供（後端控制角色）
+### 由 omixor-local 的辦公室外掛提供（後端控制角色）
 
-console（`console/`，畫面連接埠預設 5191）會提供這個資料夾：開 http://127.0.0.1:5191/office/ 。
-檢視器載入完成後會偵測同源有沒有 `/api/office/state`（回 JSON 才算），有就進入 console 模式（`js/bridge.js`）：
+由 `core/modules/office`（只編進本機的 omixor-local，雲端 server 沒有）提供這個資料夾：
+介面（`/console`）標題列的辦公室按鈕開 `/api/orgs/<org>/office/files/viewer/`（用同一個網頁登入 cookie；只有該組織的成員打得開；每個組織各自一份狀態）。
+檔案從 `OMIXOR_OFFICE_DIR`（預設找執行檔旁或 repo 的 `office3d/`）讀，只開放 `places.json`、`navgrid.json`、兩個 glb 與 `viewer/` 的 index.html 與 `js/*.js`。
+檢視器載入完成後會偵測同組織有沒有 `/api/orgs/<org>/office/state`（回 JSON 才算），有就進入 console 模式（`js/bridge.js`）：
 
-- 連 SSE `GET /api/office/events`，收到 `command` 就呼叫 `World.runAction` 執行，把結果（ack）、`office:arrived`（抵達）、角色狀態 `office.state()` POST 到 `/api/office/report`。
+- 連 SSE `GET /api/orgs/<org>/office/events`，收到 `command` 就呼叫 `World.runAction` 執行，把結果（ack）、`office:arrived`（抵達）、角色狀態 `office.state()` POST 到 `/api/orgs/<org>/office/report`（要帶 `X-Omixor-CSRF: 1`）。
 - 斷線自動重連（1、2、4… 秒，最多 15 秒；45 秒沒收到心跳也重連）；重連時從 `snapshot` 補跑還在進行、這個頁面還沒跑過的命令。
 - 右上角顯示連線狀態：`console：已連線（主檢視器）`／`已連線（副檢視器，只顯示不回報）`／`重連中…`／`獨立模式`。
 - 多個分頁同時開：命令每個分頁都會執行，只有主檢視器（最早連上的）回報；它關掉時下一個自動接手。
@@ -29,7 +31,9 @@ console（`console/`，畫面連接埠預設 5191）會提供這個資料夾：�
 - 用 `python3 -m http.server` 開（或網址加 `?standalone`）時是**獨立模式**，行為和以前一樣。
 - `office.connection()` 回傳 `{ mode:'console'|'standalone'|'detecting', status, primary, viewerId, pending }`。
 
-API 與 MCP 工具（`office_move`、`office_state`）見 `console/README.md` 的「3D 虛擬辦公室」。
+後端 API（都在 `/api/orgs/{org}/office/` 底下，要是組織成員）：`GET state`、`POST command`（只收 omx token，網頁沒有開放）、`GET events`（SSE）、`POST report`、`GET files/{path}`；
+MCP 工具 `office_move`（寫入，只有 omx token）、`office_state`（唯讀）。完整說明見 `core/modules/office/module.go` 的檔頭與 `core/README.md` 的 plugin 章節。
+辦公室裡的角色是 `places.json` 的固定人物，不是組織的虛擬角色（agents）。
 
 ## 操作
 
@@ -112,8 +116,8 @@ goto / find 回傳 `{ ok: true }` 或 `{ ok: false, error: '…' }`。
 | `js/office.js` | three.js 場景（打光、陰影、隱藏 `cutaway`）、載入、點選、UI、`window.office` API |
 | `js/agents.js` | 角色控制：路徑跟隨、轉向、避讓、找人、站位分配；走路／坐下／呼吸動畫（擺動 `<id>_thigh_L` 等關節節點） |
 | `js/nav.js` | 導航格、A*（8 方向、不切角、貼牆加成本）、路徑拉直、連通區塊（純 JS） |
-| `js/command.js` | 中英文命令解析（純 JS；console 的 `internal/office/parse.go` 是同一套規則的 Go 版，測試會比對兩邊結果） |
-| `js/bridge.js` | 連 omixor console：偵測、SSE、執行後端命令、回報（純 JS） |
+| `js/command.js` | 中英文命令解析（純 JS；`core/modules/office/parse.go` 是同一套規則的 Go 版，Go 測試會比對兩邊結果） |
+| `js/bridge.js` | 連 omixor 後端的辦公室外掛：偵測、SSE、執行後端命令、回報（純 JS） |
 | `test/run_tests.mjs` | Node 單元測試：A*、全部地點互通、命令解析（`node viewer/test/run_tests.mjs`） |
 | `test/agents_test.mjs` | agents.js 單元 / 小型模擬測試（固定種子、stop 釋放站位、終點被擋、缺角色、找人視線、姿勢）；`run_tests.mjs` 會一併執行 |
 | `test/bridge_test.mjs` | bridge.js 單元測試（假的 EventSource / fetch / 計時器：snapshot、ack、抵達、被取代、副檢視器、重連、偵測）；`run_tests.mjs` 會一併執行 |

@@ -7,8 +7,7 @@ import (
 )
 
 // 核心自己的工具規格(tools/list)與 initialize 資訊:給核心掛載的端點用(AgentEndpoint、AdminEndpoint)。
-// omixor-web 的 /mcp 也用這裡的核心工具定義(加上 web 自己的工具,見 console/internal/mcp/handler.go 的 webSpec),
-// Swift App 的 /mcp 則把核心工具轉給 core server 的管理端點,列出的也是這一份。核心工具的定義只在這裡維護。
+// omixor server 的 /mcp 端點用的也是這裡的定義(模組工具由各模組加上),Swift App 的 /mcp 則把核心工具轉給 core server 的管理端點,列出的也是這一份。核心工具的定義只在這裡維護。
 
 func obj(props map[string]any, required ...string) map[string]any {
 	if required == nil {
@@ -272,6 +271,7 @@ func CoreToolDefs() []any {
 	defs = append(defs, ChainToolDefs()...)
 	defs = append(defs, ChannelToolDefs()...)
 	defs = append(defs, IncidentToolDefs()...)
+	defs = append(defs, ActivityToolDefs()...)
 	defs = append(defs, DecisionToolDefs()...)
 	defs = append(defs, ItemToolDefs()...)
 	defs = append(defs, CommitToolDefs()...)
@@ -304,6 +304,7 @@ func NewCoreServer(instructions string) *Server {
 	RegisterChainTools(s)
 	RegisterChannelTools(s)
 	RegisterIncidentTools(s)
+	RegisterActivityTools(s)
 	RegisterDecisionTools(s)
 	RegisterItemTools(s)
 	RegisterCommitTools(s)

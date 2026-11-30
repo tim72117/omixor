@@ -108,11 +108,13 @@ func sessionCookie(r *http.Request, name string) string {
 	return ""
 }
 
-// sameSite 瀏覽器自動帶憑證的請求:讀取不限;其他要有 CSRFHeader,有 Origin 時要和 Host 相同
+// sameSite 瀏覽器自動帶憑證的請求:讀取不限;其他同 SameOriginWrite
 func sameSite(r *http.Request) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return true
-	}
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || SameOriginWrite(r)
+}
+
+// SameOriginWrite 寫入的 CSRF 規則:要帶 CSRFHeader,有 Origin 時主機要和 Host 相同(server 的瀏覽器登入也用這條)
+func SameOriginWrite(r *http.Request) bool {
 	if r.Header.Get(CSRFHeader) != "1" {
 		return false
 	}

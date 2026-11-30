@@ -1,13 +1,11 @@
 # 測試:push 與 pull_request 都跑,不部署。
-# go:模組(core、server、console)矩陣。每格:go build/vet/test ./...,再用 -tags omixor_minimal 跑一次同樣的組合
+# go:模組(core、server、runner、voice-agent)矩陣。每格:go build/vet/test ./...,再用 -tags omixor_minimal 跑一次同樣的組合
 #     (確認選用模組拔得乾淨);server 另外交叉編譯 Windows 版的 omixor-local。
-#     web 的畫面(console/ui/dist)不進版控;console 這格會先 npm ci && npm run build 再編 Go(go:embed all:dist 需要 dist 有檔案)。
-# web-ui:console/ui 前端做型別檢查(tsc --noEmit),再用 omixor server 的 base(/console/)建置一次;npm test 跑跨語言契約測試(console/ui/contract,讀 core/model/testdata/contract)。
+# web-ui:web/(操作畫面的前端)做型別檢查(tsc --noEmit),再用 omixor server 的 base(/console/)建置一次;npm test 跑跨語言契約測試(web/contract,讀 core/model/testdata/contract)。
 # apple:macOS App(mac/,SwiftPM)swift build && swift test;App 測試要連真的 omixor-local(見 mac/Tests/OmixorTests/TestCore.swift),
 #     先編好放進 OMIXOR_LOCAL_BIN;最小版(-tags omixor_minimal)由測試自己用 go build 編,所以這個 job 也要裝 Go。
 #     iOS(ios/,xcodegen 從 project.yml 產生專案,專案檔不進版控)只編模擬器版(build-for-testing,測試也編)、不簽章,不跑模擬器。
-# PostgreSQL:測試統一走 PostgreSQL(不再有記憶體版 store)。每格(core、server、console)都開一個 postgres service(版本同 console/docker-compose.yml、
-#     console/scripts/test-pg.sh 的 postgres:17.2-alpine),設 OMIXOR_TEST_DATABASE_URL;core/storetest 的輔助會用這個帳號(superuser,有 CREATEDB)
+# PostgreSQL:測試統一走 PostgreSQL(不再有記憶體版 store)。每格(core、server;runner、voice-agent 不連資料庫,用假 server)都開一個 postgres service(postgres:17.2-alpine),設 OMIXOR_TEST_DATABASE_URL;core/storetest 的輔助會用這個帳號(superuser,有 CREATEDB)
 #     為每個測試建獨立的 database(從建好結構的範本複製)。沒設的機器(本機)會自己下載並啟動 embedded PostgreSQL,不需要 Docker。
 name: Test
 
@@ -30,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [core, server, console]
+        module: [core, server, runner, voice-agent]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -58,24 +56,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: ${{ matrix.module }}/go.mod
-          # repo 根目錄沒有 go.sum;server、console 用 replace 引用 ../core,所以 core/go.sum 也列進來
+          # repo 根目錄沒有 go.sum;server、runner、voice-agent 用 replace 引用 ../core,所以 core/go.sum 也列進來
           cache-dependency-path: |
             core/go.sum
             ${{ matrix.module }}/go.sum
-      # console 的 go:embed all:dist 需要建好的畫面(.keep 不在版控時 dist 為空會編不過),所以先 build 前端
-      - uses: actions/setup-node@v6
-        if: matrix.module == 'console'
-        with:
-          # 同 console/Dockerfile 的 node:22
-          node-version: 22
-          cache: npm
-          cache-dependency-path: console/ui/package-lock.json
-      - name: console/ui npm ci && npm run build
-        if: matrix.module == 'console'
-        working-directory: console/ui
-        run: |
-          npm ci
-          npm run build
       - name: go build
         run: go build ./...
       - name: go vet
@@ -99,19 +83,19 @@ jobs:
         run: go build -o "$RUNNER_TEMP/omixor-local.exe" ./cmd/omixor-local
 
   web-ui:
-    name: console/ui typecheck
+    name: web typecheck
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: console/ui
+        working-directory: web
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
-          # 同 console/Dockerfile 的 node:22
+          # 同 server/Dockerfile 的 node:22
           node-version: 22
           cache: npm
-          cache-dependency-path: console/ui/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: npm ci
         run: npm ci
       - name: tsc --noEmit

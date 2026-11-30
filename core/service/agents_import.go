@@ -108,7 +108,7 @@ func (s *Service) ImportAgents(p *model.Principal, org string, in AgentImport) (
 		}
 		for n := range t.Notes {
 			if t.Notes[n].ID == "" {
-				t.Notes[n].ID = uuid()
+				t.Notes[n].ID = model.NewUUID()
 			}
 		}
 		if t.CreatedAt.IsZero() {

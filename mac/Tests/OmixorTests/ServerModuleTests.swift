@@ -28,7 +28,7 @@ final class ServerModuleTests: XCTestCase {
         try TestCore.start(self)
         let app = AppState()
         app.startSystem()
-        XCTAssertEqual(app.features.modules, [ServerModule.integrations])
+        XCTAssertEqual(app.features.modules, TestCore.allModules)
         XCTAssertTrue(app.hasModule(ServerModule.integrations))
         XCTAssertTrue(app.isFeatureEnabled("development.repos"))
         XCTAssertTrue(app.visibleTabs(DevTab.self).contains(.repos))
@@ -52,13 +52,25 @@ final class ServerModuleTests: XCTestCase {
         let r = IssueRemote(config: cfg)
         XCTAssertEqual(try r.modules()?.map(\.id), [])
         let srv = try r.serverFeatures()
-        XCTAssertFalse(srv.features.contains { $0.key == "development.repos" }, "沒編進模組,功能不存在")
+        for key in ["development.repos", "development.jira", "pipelines.voice", "monitoring.visitors", "automation.facebook"] {
+            XCTAssertFalse(srv.features.contains { $0.key == key }, "沒編進模組,功能不存在:\(key)")
+        }
         XCTAssertEqual(srv.features.map(\.key), FeatureFallback.entries(modules: []).map(\.key))
         let org = try r.systemSettings(org: OrgFiles.defaultId)
         let fb = FeatureFallback.settings(modules: [])
         XCTAssertEqual(org.features.map(\.key), fb.features.map(\.key))
         for (c, f) in zip(org.features, fb.features) { XCTAssertEqual(c.enabled, f.enabled, c.key) }
         XCTAssertEqual(org.serverFeatures, fb.serverFeatures)
+    }
+
+    /// 功能從核心搬進模組:搬之前的舊版 server(模組清單沒有它、核心清單還列著功能)照清單;清單沒列就是不存在
+    func testMovedFeaturesFollowOldServerList() {
+        for key in ["pipelines.voice", "monitoring.visitors", "automation.facebook"] {
+            var listed = FeatureFallback.settings(modules: nil)
+            for i in listed.features.indices where listed.features[i].key == key { listed.features[i].enabled = true }
+            XCTAssertTrue(FeatureFlags(settings: listed, source: .core, modules: [ServerModule.integrations]).enabled(key), key)
+            XCTAssertFalse(FeatureFlags(settings: FeatureFallback.settings(modules: []), source: .core, modules: []).enabled(key), key)
+        }
     }
 
     /// 最小版(沒有模組):Repositories 分頁隱藏、程式碼倉庫設定頁不列、同步不顯示錯誤、倉庫選單只剩手動輸入與不標記

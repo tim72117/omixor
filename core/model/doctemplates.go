@@ -10,7 +10,7 @@ import (
 //   - 範本本身也是文件櫃裡的文件:kind: template、for: <套用的 kind>、required: <必填欄位,逗號分隔>,
 //     內文放一個 ```html 區塊(版面,{{…}} 填欄位)與一個 ```css 區塊(樣式)
 //   - 存檔前(service.CreateDoc / UpdateDoc)依範本檢查必填欄位(ValidateDocBody),雲端與本機都一樣
-//   - 顯示用的整頁 HTML 由介面產生(omixor-web 的 DocPage、app 的 DocTemplates.page),轉換器 docrender.js 在 repo 的 templates/doc/
+//   - 顯示用的整頁 HTML 由介面產生(web/ 的 lib/docPage.ts、app 的 DocTemplates.page),轉換器 docrender.js 在 repo 的 templates/doc/
 
 const DocTemplateKind = "template"
 

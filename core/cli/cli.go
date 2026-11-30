@@ -2,9 +2,11 @@
 //
 //	omixor login [--server 網址] [--device 名稱]   用 evoleap 登入證明身分,換 omixor 自己的 token
 //	omixor login --gitlab [--server 網址] [--device 名稱]   用伺服器的自建 GitLab 登入(伺服器有啟用才行;瀏覽器要在這台電腦上)
+//	omixor login --ldap [--username 帳號] [--server 網址] [--device 名稱]   用目錄帳號密碼登入(伺服器有啟用才行;密碼在終端機隱藏輸入或由標準輸入讀,沒有密碼旗標)
 //	omixor logout | whoami
 //	omixor orgs                                    我能用的組織
 //	omixor orgs create <id> [--name 名稱]          建立組織(伺服器管理員)
+//	omixor orgs delete <id> [--confirm <id>]       刪除組織與它的全部資料,不能復原(伺服器管理員);沒給 --confirm 就要照著輸入一次 id
 //	omixor members [--org default]                 組織成員
 //	omixor members add <email> [--role admin|member] [--org default]
 //	omixor members remove <email> [--org default]
@@ -84,7 +86,7 @@ func reorder(args []string, valued map[string]bool) []string {
 	return append(flags, pos...)
 }
 
-var valued = itemValued(decisionValued(map[string]bool{"role": true, "org": true, "o": true, "limit": true, "server": true, "agent": true, "interval": true, "device": true, "from": true, "name": true, "kind": true, "q": true, "status": true, "evoleap": true, "evoleap-console": true, "repo": true, "source": true}))
+var valued = itemValued(decisionValued(map[string]bool{"role": true, "org": true, "o": true, "limit": true, "server": true, "agent": true, "interval": true, "device": true, "from": true, "name": true, "kind": true, "q": true, "status": true, "evoleap": true, "evoleap-console": true, "repo": true, "source": true, "username": true, "confirm": true}))
 
 // actorID 輸出用:actor 物件的 id;沒有(查不到)是空字串
 func actorID(a *model.ActorView) string {
@@ -153,6 +155,9 @@ func Run(args []string, out io.Writer) error {
 	evo := fs.String("evoleap", "https://evoleap.io", "evoleap 網址")
 	gitlab := fs.Bool("gitlab", false, "login:用伺服器的自建 GitLab 登入")
 	console := fs.String("evoleap-console", "", "evoleap 核准頁網址")
+	ldap := fs.Bool("ldap", false, "login:用目錄(LDAP)帳號密碼登入")
+	username := fs.String("username", "", "login --ldap 的帳號(沒給就問)")
+	confirm := fs.String("confirm", "", "orgs delete:再打一次組織 id 確認")
 	agentFlag := fs.String("agent", "", "角色 id")
 	interval := fs.Duration("interval", 30*time.Second, "查詢間隔")
 	auto := fs.Bool("auto", false, "收到任務就領取處理")
@@ -174,7 +179,7 @@ func Run(args []string, out io.Writer) error {
 
 	switch cmd {
 	case "login":
-		return runLogin(out, srvSel, *device, *evo, *console, *gitlab)
+		return runLogin(out, srvSel, loginOpts{Device: *device, Evoleap: *evo, Console: *console, GitLab: *gitlab, LDAP: *ldap, Username: *username})
 	case "logout":
 		return runLogout(out, srvSel)
 	}
@@ -191,6 +196,9 @@ func Run(args []string, out io.Writer) error {
 		}
 		printJSON(out, me)
 	case "orgs":
+		if sub == "delete" {
+			return deleteOrg(cl, out, pos, *confirm)
+		}
 		if sub == "create" {
 			if len(pos) < 2 {
 				return errors.New("用法:omixor orgs create <id> [--name 名稱]")
@@ -340,6 +348,30 @@ func Run(args []string, out io.Writer) error {
 	default:
 		return errors.New(usage)
 	}
+	return nil
+}
+
+// deleteOrg 刪除組織:一定要把 id 再打一次(--confirm 或互動輸入)才送出;能不能刪由伺服器判斷
+func deleteOrg(cl *client.Client, out io.Writer, pos []string, confirm string) error {
+	if len(pos) != 2 {
+		return errors.New("用法:omixor orgs delete <id> [--confirm <id>]")
+	}
+	id := pos[1]
+	if confirm == "" {
+		fmt.Fprintf(out, "會刪除組織 %s 與它的全部資料(Issue、文件、角色…),不能復原。\n", id)
+		v, err := prompt(out, "請輸入組織 id 確認:")
+		if err != nil {
+			return errors.New("沒有確認,什麼都沒刪")
+		}
+		confirm = strings.TrimSpace(v)
+	}
+	if confirm != id {
+		return errors.New("確認的 id 不符,什麼都沒刪")
+	}
+	if err := cl.DeleteOrg(id); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "已刪除組織 %s\n", id)
 	return nil
 }
 

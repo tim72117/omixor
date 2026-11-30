@@ -9,13 +9,19 @@ omixor 的核心後端模組(Go)。目前有:
 | `service` | 商業邏輯與權限:授權(用 evoleap 證明身分,發 omixor 自己的 token)、組織與成員、Issue、虛擬角色與任務、文件櫃、組織鏈、訊息頻道 |
 | `api` | HTTP 路由(`api.New(svc).Handler()`) |
 | `client` | 連線上 omixor server 的用戶端,提供和 `service` 一樣的 Issue/組織操作 |
+| `secretbox` | 加密存進資料庫的機密(標準函式庫的 AES-256-GCM);v2 格式把密文綁在用途上(`SealWith`/`OpenWith` 的 context,例如組織與憑證種類),沒有金鑰時不退回明文;金鑰環支援輪替(`OMIXOR_SECRET_KEY`、`OMIXOR_SECRET_KEYS_OLD`) |
+| `openurl` | 用系統預設瀏覽器開網址的指令(omixor CLI、omixor-mcp、console、evoleap 登入共用) |
+| `modules/integrations` | 選用模組:組織的 GitHub、GitLab 設定、整合憑證(加密存放、write-only)、GitHub、GitLab、GCP 唯讀讀取器與 MCP 工具(見下面「選用模組」) |
 | (已移到 `../server`) | 線上服務 omixor-server(Cloud Run),引用本模組 |
 | `cmd/omixor` | 管理 CLI |
+| (獨立軟體 `../runner`) | 角色自動執行 omixor-runner:用使用者 token 連 server 的 REST 領任務、啟動本機 `claude -p`、回報;引用本模組的 `client`、`claude`、`cli`(登入),見 `../runner/README.md` |
+| (獨立軟體 `../voice-agent`) | 旁白生成代理 omixor-voice-agent:用使用者 token 連旁白外掛的代理路由(`/api/orgs/{org}/integrations/voice/agent/…`)領工作、在本機跑 shuttle 的 `npm run voice`、上傳結果;引用本模組的 `client`、`cli`(登入)、`fsutil`,見 `../voice-agent/README.md` |
 
 ## 架構
 
 - **核心**(本模組):授權、組織、Issue 等後端模組。
-- **web**(`omixor-web`):自建伺服器,自己做網頁與介面,編譯時引入核心;`OMIXOR_DATABASE_URL` 連 PostgreSQL,核心在同一個程式裡跑。
+- **omixor-web(舊 console)已移除**:併進 `../server`;舊的原始碼只在 git 歷史裡(`git show HEAD:console/…`、`git log -- console`)。
+- **server**(`../server`):線上服務 omixor-server;設了 `OMIXOR_UI_DIR` 與 `OMIXOR_PUBLIC_URL` 時在 `/console/` 提供同一套操作畫面(`../web`),瀏覽器登入與 cookie 的限制在 `server/webauth.go`,見 `../server/README.md`。
 - **mac**(macOS App,Swift):介面殼層與資料快取,重要資料從 omixor server 取得。
 
 ## 選用模組
@@ -26,7 +32,35 @@ omixor 的核心後端模組(Go)。目前有:
 由入口程式用 `import _ "omixor-core/modules/…"` 決定要不要編進去(各 cmd 的 `modules.go`;`-tags omixor_minimal` 只有核心)。
 沒編進來的模組:路由 404、功能不出現在 `/api/system/features` 與 `/api/orgs/{org}/system`;`GET /api/modules` 列出編進來的模組。
 
-- `modules/integrations`:程式碼倉庫(組織的 GitHub、GitLab 設定,`/api/orgs/{org}/integrations/github|gitlab`,功能 `development.repos`,開發進度 › Repositories)
+- `modules/integrations`:程式碼倉庫(組織的 GitHub、GitLab 設定,`/api/orgs/{org}/integrations/github|gitlab`,功能 `development.repos`,開發進度 › Repositories),加上整合憑證(加密存放)與 GitHub、GitLab、GCP 的唯讀資料(路由清單見 `modules/integrations/module.go`)
+
+## plugin 開發與拆除
+
+外掛(`core/modules/<id>/`)是編譯時決定的:入口程式的 `modules.go`(`server/cmd/omixor-server`、`server/cmd/omixor-local`)一行 `import _` 就編進去,拿掉就不在執行檔裡。
+目前的外掛:integrations、jira、visitors、voice、facebook(都在 server 與 local)、office(單行程,只在 local):
+
+- `modules/jira`:把 Jira 專案的 Issue(含留言與圖片附件)匯入組織的 Issue,只讀 Jira。憑證種類 `jira`(basic = email:API token、pat);MCP 工具 `jira_projects`、`jira_import`;REST 在 `/api/orgs/{org}/integrations/jira/*`,畫面是開發進度 › Jira(功能 `development.jira`)
+- `modules/visitors`:讀網站後台的會員與訪客統計(懶讀、快取與節流用 `core/snapcache`,限流與出錯時回舊資料)。憑證種類 `visitors`(bearer = 管理員 token);MCP 工具 `site_visitors`;畫面是監控 › 網站訪客(功能 `monitoring.visitors`)
+- `modules/voice`:旁白發佈的雲端一半。組織管理員派工作,本機代理(`../voice-agent`,用 omx_ token)領取、產生、回報;人在畫面上看差異、試聽,**只有網頁登入的組織管理員**能發佈到網站。憑證種類 `voice`(bearer = 網站管理員 token);MCP 工具 `voice_jobs`、`voice_submit`(沒有發佈工具);REST 在 `/api/orgs/{org}/integrations/voice/*`,畫面是 CI/CD › 旁白發佈(功能 `pipelines.voice`)
+- `modules/facebook`:Facebook 粉絲專頁的貼文、成效、排程貼文與草稿(Graph API,主機固定 graph.facebook.com)。發佈、排程、取消排程**只有網頁登入的組織管理員**能做且要 `confirm:true`(同旁白發佈,`service.RequireWebPublisher`;omx_ token 含管理員、OAuth、角色一律 403)。憑證種類 `facebook`(page_tokens = JSON `{"pages":[{"id","token"}]}`)與 `facebook_app`(Meta 應用程式);專頁權杖可貼上或由網頁登入的組織管理員用 Meta 登入取得(回呼 `/api/integrations/facebook/oauth/callback`,設定步驟見 [server/README](../server/README.md#粉絲專頁使用-meta-登入));MCP 工具 `fb_pages`、`fb_posts`、`fb_insights`、`fb_drafts`、`fb_draft_save`(沒有發佈工具);REST 在 `/api/orgs/{org}/integrations/facebook/*`,畫面是 AI 自動化 › 粉絲專頁(功能 `automation.facebook`)
+- `modules/office`:3D 虛擬辦公室(`office3d/`)的後端橋接,狀態只在記憶體、每個組織一個 Hub。不需要憑證;MCP 工具 `office_move`、`office_state`;REST 在 `/api/orgs/{org}/office/*`;單行程,只掛在 omixor-local
+
+各外掛的維運環境變數(`OMIXOR_JIRA_*`、`OMIXOR_VISITORS_*`、`OMIXOR_VOICE_*`、`OMIXOR_OFFICE_DIR`;facebook 沒有)見 [docs/configuration.md](../docs/configuration.md)。
+
+**加上**:建 `core/modules/<id>/`,在 `init()` 呼叫 `module.Register(module.Module{ID, Features, Routes, Tools, Migrations, Web, ...})`;
+憑證種類用 `orgcreds.RegisterKind`、維運設定用 `config.Register`(後者要把套件加進 `core/docsgen/imports.go`);前端放 `web/src/modules/<id>/index.ts`;最後在 `modules.go` 加 import。
+
+**拆除**:刪掉 `modules.go` 的 import 那一行、`core/modules/<id>/` 與 `web/src/modules/<id>/`,重編即可。
+資料表與憑證留在資料庫、不會被動到;組織存著的功能開關值保留但不生效;要清掉資料用 `omixor-server modules purge <id> --confirm`(列表用 `modules list`)。
+再加回去時資料原樣回來。
+
+**舊 console 資料**:`core/consoleimport` 把併入前的 console 存下的資料匯入(`omixor-server import-console`,對照表與用法見 `server/README.md`)。模組自己的資料由模組實作 `module.Module.ImportConsole`(`import_console.go`),SQL 與檢查留在模組內;沒編進來的模組,它的舊檔案只列在報告。
+
+**驗收清單(測試強制)**:
+- 預設組合的 `GET /api/modules` 列出該有的外掛與功能 key,最小組合(`-tags omixor_minimal`)一個都沒有(`server/plugin_matrix_*_test.go`、`TestWebMinimal`)
+- 兩個發行組合的 import 清單固定,雲端 server 不含 office(`TestDistributionPluginLists`);雲端拒絕單行程外掛、本機放行(`core/modules/catalog_test.go`)
+- 搬出核心的功能 key(pipelines.voice、monitoring.visitors、automation.facebook)由外掛擁有、定義不變(`TestMovedFeatureKeysUnchanged`);外掛不在時存著的值保留、不出現在清單、不能直接改(`TestStoredPluginFeatureKeysKeptAndIgnored`)
+- 外掛拿掉:遷移的表與憑證列還在、API 不列也不收、金鑰輪替照樣處理、重開機成功、再加回來原樣(`TestPluginRemovalKeepsCredentialRows`、`TestModuleDetachedAndPurge`)
 
 ## 權限
 
@@ -42,6 +76,7 @@ omixor 的核心後端模組(Go)。目前有:
 組織的所有資訊都存在核心(`omixor_orgs`):`id`(建立後不能改)、`name`、`symbol`(圖示名稱)、`color`(顏色)、`note`(備註)、`createdAt`;列出「我的組織」時另外帶 `myRole`。圖示、顏色、備註沒設是空字串,怎麼顯示由介面決定。
 
 - `POST /api/orgs`:`{id, name, symbol?, color?, note?}` 建立(伺服器管理員)
+- `POST /api/orgs/{org}/delete`:刪除組織與全部資料(伺服器管理員);CLI 是 `omixor orgs delete <id> [--confirm <id>]`
 - `PUT /api/orgs/{org}`:`{name, symbol?, color?, note?}` 修改(伺服器管理員;name 不能空白)
 - 刪除組織只有 `service.DeleteOrg`(連成員與 Issue 一起刪,不能復原),沒有 HTTP 路由
 
@@ -64,7 +99,7 @@ Markdown 文件依區塊與頁籤分類(同 app 的 Cabinet)。一個組織一�
 - 結構:區塊 `{id, label, path, tabs}`,頁籤 `{path(用 / 開頭,當 id), label, code?, group?}`;組織沒存過結構時是空白結構(總覽、文件),`layoutSaved: false`
 - 改結構前檢查(`model.ValidateCabinetLayout`):名稱不空、id 不重複、頁籤用 `/` 開頭、被拿掉的區塊或頁籤裡不能還有文件
 - 存文件前依範本檢查(`model.ValidateDocBody`):內文開頭 `---` 欄位的 `kind` 有對應範本(`kind: template`、`for: <kind>`、`required: …`,內含 ```` ```html ```` 版面)時,必填欄位要有;範本本身要有 `for` 與 html 區塊
-- 顯示用的整頁 HTML 不在核心:介面用核心給的文件與範本自己產生(omixor-web 的 `DocPage`、app 的 `DocTemplates.page`,共用 repo 的 `templates/doc/docrender.js`)
+- 顯示用的整頁 HTML 不在核心:介面用核心給的文件與範本自己產生(web 的 `src/lib/docPage.ts`、app 的 `DocTemplates.page`,共用 repo 的 `templates/doc/docrender.js`)
 - 角色的 `docAccess`:key 是區塊 id 或頁籤網址,值 `read`/`write`(頁籤的設定優先於區塊);`agent_upsert` 的 `doc_access` key 也可以給區塊名稱、頁籤名稱或代號,核心依結構換成 id
 
 API:
@@ -76,6 +111,7 @@ API:
 - `POST /api/orgs/{org}/docs`:`{title, body, section, tab?, tags, author?}` 新增(`author` 只有伺服器管理員給的算數)
 - `POST /api/orgs/{org}/docs/{id}`:`{title?, body?, appendBody?, section?, tab?, tags?}` 修改;給 `section` 就是搬移
 - `POST /api/orgs/{org}/docs/{id}/delete`(成員;角色憑證不行)
+- `GET /api/orgs/{org}/docs/{id}/template`:`{template: {docId, html, css} | null}` 顯示用的範本(權限同讀文件;只找文件所在專案與未分專案的)
 - `POST /api/orgs/{org}/docs/{id}/read`:分段讀(像讀真實檔案,省 agent 的上下文):`{outline}` 大綱(各段 id、標題、行號範圍、字數)、`{section}` 讀一段(id 或標題)、`{from, to}` 讀行號範圍、`{grep, context}` 搜尋;都會回 `version`(內文雜湊)
 - `POST /api/orgs/{org}/docs/{id}/edit`:局部修改(三種擇一):`{edits: [{old, new, all?}]}` 字串取代(old 必須唯一,任何一個失敗都不改)、`{replaceSection, content}` 整段替換(保留標題)、`{appendToSection, content}` 接在段尾(content 自帶標題就是插入新段落);帶 `baseVersion` 時版本不符:字串取代在最新內文上再套一次,其他回 409。只回改到的那幾行與新版本。權限、範本必填欄位同一般修改。段落規則見 `model/docsections.go`
 - MCP:`docs` 給 id 時可帶 `outline`、`part`、`from`/`to`、`grep`/`context`、`full`(超過 6000 字的文件只給 id 時只回大綱與開頭);`doc_save` 可帶 `edits`、`replace_part`、`append_to_part` + `content`、`base_version`
@@ -107,6 +143,7 @@ API:
 - `POST /api/orgs/{org}/agent-tasks/delegate`:`{to, title, instructions?, priority?}` 角色委派(角色憑證;伺服器管理員用 token 可帶 `from`、`taskId`)
 - `POST /api/orgs/{org}/agent-tasks/{id}/worker/delegate`:`{code, to, title, instructions?, priority?}` 執行者以任務角色委派
 - `GET /api/orgs/{org}/agent-tasks?reportTo=me|user:<email>|agent:<id>`:依鏈回報給這個節點的任務(角色身分只能查 `agent:<自己>`)
+- 任務來源:`GET …/agent-tasks?origin=1` 與 `claim` 的 `origin: true` 讓待領取/領到的任務附 `origin`(`{mine, routine?, reason?}`,依呼叫者算;`service/task_origin.go`),omixor-runner 靠它只自動執行擁有者的任務(規則見 `../runner/README.md`);runner 回報的「等擁有者開始」清單在 `GET …/runners` 的 `held`
 - `POST /api/orgs/{org}/agent-tasks`(MCP `agent_task_create`):`{agentId, title, instructions?, priority?, issue?, links?}` 派任務;`issue`(key 或內部 id,只能一張)解析成內部 id 放在 `links` 最前面,和 Issue 指派自動排的任務一樣,「需要協助」等依 `links` 找 Issue 的畫面才認得。Issue 不存在、在垃圾桶或呼叫者看不到(受限專案)一律 404、機器碼 `issueNotFound`,不建立任務。委派(`delegate`)的任務會繼承來源任務的 `links`,所以連著 Issue 的任務再委派,下游任務仍連著同一張 Issue
 
 MCP:

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"omixor-core/model"
 )
 
 // Masked 被遮蔽的片段換成這個字串
@@ -15,32 +17,52 @@ var (
 	reAuthHeader = regexp.MustCompile(`(?i)\bauthorization\s*:[^\r\n]*`)
 	reBearer     = regexp.MustCompile(`(?i)\bbearer\s+[^\s"'<>]+`)
 	reDBURL      = regexp.MustCompile(`(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp)://[^\s"'<>]+`)
-	reOmxToken   = regexp.MustCompile(`\b(?:omx|omo)_[A-Za-z0-9_\-.]+`)
+	reOmxToken   = tokenRegexp(model.SecretTokenPrefixes)
 	reCookie     = regexp.MustCompile(`(?i)\b(set-cookie|cookie)\s*:[^\r\n]*`)
-	reKeyValue   = regexp.MustCompile(`(?i)(["']?\b(?:password|passwd|pwd|secret|client_secret|token|access_token|refresh_token|id_token|api_key|apikey|api-key|private_key|session|sessionid|auth|signature)\b["']?[ \t]*[:=][ \t]*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s&"',;]+)`)
 	rePrefixTok  = regexp.MustCompile(`\b(?:eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}|(?:gh[pous]_|github_pat_|sk_live_|sk_test_)[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{8,})`)
 	reLongBlob   = regexp.MustCompile(`[A-Za-z0-9+/=_\-]{40,}`)
 	// reGitOID 獨立的 40 或 64 位小寫十六進位字串(git 物件 id:sha-1、sha-256),前後不是字母數字
 	reGitOID = regexp.MustCompile(`(?:^|[^A-Za-z0-9+/=_\-])([0-9a-f]{40}|[0-9a-f]{64})(?:$|[^A-Za-z0-9+/=_\-])`)
 )
 
-// Secrets 遮蔽看起來像機密的片段:Authorization 標頭整行、Bearer <...>、資料庫連線網址(postgres:// 等)、omx_ / omo_ 開頭的 token、
-// Cookie / Set-Cookie 標頭整行、password / token / secret 等 key=value(只遮值,保留 key)、常見 token 前綴(ghp_、sk-、AKIA、AIza、xox、JWT 等)、
+// tokenRegexp 由 token 前綴清單(omx_ / omo_ / omr_ / omc_)組出遮蔽用的正規式
+func tokenRegexp(prefixes []string) *regexp.Regexp {
+	q := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		q[i] = regexp.QuoteMeta(p)
+	}
+	return regexp.MustCompile(`\b(?:` + strings.Join(q, "|") + `)[A-Za-z0-9_\-.]+`)
+}
+
+// rePEM 整段 PEM 區塊(私鑰、憑證);沒有結尾標記(被截斷)就遮到最後
+var rePEM = regexp.MustCompile(`-----BEGIN [A-Z ]+-----[\s\S]*?(?:-----END [A-Z ]+-----|$)`)
+
+// reSecretEnvName 名稱像金鑰的環境變數
+var reSecretEnvName = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)`)
+
+// EnvValues 環境變數(os.Environ 的格式)裡名稱像金鑰、至少 8 字的值:這些值沒有固定樣式,只能照值遮。
+// 給在使用者電腦上跑子行程的程式用(voice-agent、runner)
+func EnvValues(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && len(v) >= 8 && reSecretEnvName.MatchString(k) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Secrets 遮蔽看起來像機密的片段:整段 PEM 區塊、Authorization 標頭整行、Bearer <...>、資料庫連線網址(postgres:// 等)、omx_ / omo_ / omr_ / omc_ 開頭的 token(前綴清單在 model.SecretTokenPrefixes)、
+// Cookie / Set-Cookie 標頭整行、password / token / secret 等 key=value(鍵名可帶前後綴;只遮值,保留 key;見 keyvalue.go)、常見 token 前綴(ghp_、sk-、AKIA、AIza、xox、JWT 等)、
 // 40 字元以上的 base64 / 十六進位長字串。oc_ 開頭的 client id 保留
 func Secrets(s string) string {
+	s = rePEM.ReplaceAllString(s, Masked)
 	s = reAuthHeader.ReplaceAllString(s, "Authorization: "+Masked)
 	s = reBearer.ReplaceAllString(s, "Bearer "+Masked)
 	s = reDBURL.ReplaceAllString(s, Masked)
 	s = reOmxToken.ReplaceAllString(s, Masked)
 	s = reCookie.ReplaceAllString(s, "${1}: "+Masked)
-	s = reKeyValue.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reKeyValue.FindStringSubmatch(m)
-		q := ""
-		if v := sub[2]; v != "" && (v[0] == '"' || v[0] == '\'') {
-			q = v[:1]
-		}
-		return sub[1] + q + Masked + q
-	})
+	s = maskKeyValues(s)
 	s = rePrefixTok.ReplaceAllString(s, Masked)
 	s = reLongBlob.ReplaceAllString(s, Masked)
 	return s
@@ -78,6 +100,15 @@ func itoa(n int) string {
 		d = append([]byte{byte('0' + n%10)}, d...)
 	}
 	return string(d)
+}
+
+// Path 檔案路徑裡像機密的部分:逐段遮蔽(整串套 Secrets 的話,長路徑會被「40 字元以上長字串」規則整個遮掉)
+func Path(p string) string {
+	parts := strings.Split(StripControl(p, false), "/")
+	for i, seg := range parts {
+		parts[i] = Secrets(seg)
+	}
+	return strings.Join(parts, "/")
 }
 
 // StripControl 移除控制字元與無效 UTF-8;multiline = true 時保留換行與 tab(\r 去掉),否則所有空白(含換行)壓成單一空格。

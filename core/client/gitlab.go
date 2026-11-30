@@ -1,9 +1,6 @@
 package client
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -11,6 +8,8 @@ import (
 	"net/url"
 	"time"
 
+	"omixor-core/pkce"
+	"omixor-core/rnd"
 	"omixor-core/service"
 )
 
@@ -32,26 +31,17 @@ func (c *Client) LoginWithGitLab(code, codeVerifier string) (*service.LoginResul
 	return &r, err
 }
 
-func randomURLSafe() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
 // GitLabBrowserLogin 整個客戶端流程:在本機開一個暫時的回呼伺服器、請 omixor 開始登入、用 open 開瀏覽器、
 // 等導回(最多 timeout)、用一次性碼加 PKCE verifier 換 token
 func (c *Client) GitLabBrowserLogin(device string, open func(string), timeout time.Duration) (*service.LoginResult, error) {
-	verifier, err := randomURLSafe()
+	verifier, err := rnd.URLSafe(32)
 	if err != nil {
 		return nil, err
 	}
-	state, err := randomURLSafe()
+	state, err := rnd.URLSafe(32)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(verifier))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -81,7 +71,7 @@ func (c *Client) GitLabBrowserLogin(device string, open func(string), timeout ti
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
-	loginURL, err := c.StartGitLabLogin("http://"+ln.Addr().String()+"/callback", device, base64.RawURLEncoding.EncodeToString(sum[:]), state)
+	loginURL, err := c.StartGitLabLogin("http://"+ln.Addr().String()+"/callback", device, pkce.Challenge(verifier), state)
 	if err != nil {
 		return nil, err
 	}

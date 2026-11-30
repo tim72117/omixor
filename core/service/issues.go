@@ -1,7 +1,6 @@
 package service
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,6 +26,8 @@ type IssueInput struct {
 	// Project 放進的專案 id(空字串 = 明確指定組織層級,key 是 ISS-<n>);專案要存在(404)而且設定了代號(400),key 是 <代號>-<n>。
 	// nil(沒給)= 預設:Repo 只連到一個專案(model.ProjectRepo;專案有代號)就放進那個專案,其他情況是組織層級;給了就不看 repo 的連結
 	Project *string `json:"project,omitempty"`
+	// derived 內容是程式從別的紀錄抄來的(決定改成 Issue、子項升級):不記成呼叫者寫的(task_origin.go)
+	derived bool
 }
 
 // IssuePatch 修改 Issue:有給的欄位整個取代(同 app 的 issue_update)
@@ -171,26 +172,6 @@ func (s *Service) issueLock(org, id string) *sync.Mutex {
 	return l
 }
 
-func uuid() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return strings.ToUpper(fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]))
-}
-
-// author 舊的署名字串(伺服器管理員照給的、沒給是 mcp;其他人是自己的 email)。
-// Issue、留言、文件已改用 ResolveAuthor(actor id);這個只剩 agents_tasks.go、agents_routines.go(C-2b 的檔)在用,C-2b 改完後刪除
-func author(p *model.Principal, given string) string {
-	if !p.ServerAdmin() {
-		return p.User.Email
-	}
-	if g := strings.TrimSpace(given); g != "" {
-		return g
-	}
-	return "mcp"
-}
-
 func (s *Service) ListIssues(p *model.Principal, org string) ([]model.Issue, error) {
 	if err := s.viewer(p, org); err != nil {
 		return nil, err
@@ -203,7 +184,7 @@ func (s *Service) ListIssues(p *model.Principal, org string) ([]model.Issue, err
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.presentIssues(a.FilterIssues(list))
+	out, err := s.presentIssues(s.restrictIssues(p, org, a.FilterIssues(list)))
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +271,7 @@ func (s *Service) GetIssue(p *model.Principal, org, id string) (*model.Issue, er
 	if err := a.issueErr(i, id); err != nil {
 		return nil, err
 	}
-	out, err := s.presentIssue(i)
+	out, err := s.presentIssue(s.restrictIssue(p, org, i))
 	if err != nil {
 		return nil, err
 	}
@@ -357,6 +338,9 @@ func (s *Service) CreateIssue(p *model.Principal, org string, in IssueInput) (*m
 		return nil, issueStoreErr(err)
 	}
 	s.Audit(p, "issue.create", org, map[string]any{"id": saved.ID, "key": saved.Key, "project": saved.Project})
+	if !in.derived { // 內容抄自別的紀錄(決定、子項):不記,當作不能證明
+		s.startOrigin(org, originIssue, saved.ID, issueSeal(saved), s.originWriter(p, org))
+	}
 	if assignee != "" {
 		s.syncIssueAssignee(p, org, saved, "", by.ID)
 	}
@@ -418,7 +402,7 @@ func (s *Service) UpdateIssue(p *model.Principal, org, id string, in IssuePatch)
 	n, cur, err := s.patchIssue(p, acc, org, id, ref, in, by.ID)
 	mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, restrictConflict(p, err)
 	}
 	if in.Assignee != nil && *in.Assignee == "" && humanAcceptor(cur) && n.Assignee == "" { // 放回了人類接受者:同 ReleaseIssue 留系統留言、寫稽核
 		s.issueNote(org, n.ID, by.ID, "已放回,等待重新接受")
@@ -432,7 +416,7 @@ func (s *Service) UpdateIssue(p *model.Principal, org, id string, in IssuePatch)
 	if n.Status == "closed" && cur.Status != "closed" {
 		s.closeIssueTasks(p, org, *n)
 	}
-	return s.presentIssue(n)
+	return s.presentIssue(s.restrictIssue(p, org, n))
 }
 
 // patchIssue UpdateIssue 的「讀了再改」(拿著 issueLock 呼叫);回傳改好的與改之前的
@@ -550,6 +534,9 @@ func (s *Service) patchIssue(p *model.Principal, acc *projectAccess, org, id, re
 		if err := s.Store.UpdateIssue(org, w); err != nil {
 			return nil, nil, s.issueWriteErr(org, id, err)
 		}
+		if before, after := issueSeal(*orig), issueSeal(n); before != after {
+			s.extendOrigin(org, originIssue, n.ID, before, after, s.originWriter(p, org))
+		}
 		// 版本號只在本體(標題、內文、狀態、優先度、標籤、來源、連結、指派、repo)有變才 +1,和 store 的條件一致;
 		// 只有留言變了(新增留言)不算修改本體,回應的 Version 要等於實際存下的
 		body := n
@@ -597,7 +584,7 @@ func (s *Service) mergeComments(p *model.Principal, org string, cur, given []mod
 		}
 		for _, c := range given {
 			if c.ID == "" {
-				c.ID = uuid()
+				c.ID = model.NewUUID()
 			}
 			if c.At.IsZero() {
 				c.At = s.mt()
@@ -642,7 +629,7 @@ func (s *Service) mergeComments(p *model.Principal, org string, cur, given []mod
 			continue
 		}
 		if c.ID == "" || seen[c.ID] {
-			c.ID = uuid()
+			c.ID = model.NewUUID()
 		}
 		seen[c.ID] = true
 		if self.ID == "" {
@@ -671,7 +658,7 @@ func (s *Service) AddIssueComment(p *model.Principal, org, id string, in Comment
 	if err != nil {
 		return nil, err
 	}
-	c := model.Comment{ID: uuid(), Author: who.ID, Text: text, At: s.mt()}
+	c := model.Comment{ID: model.NewUUID(), Author: who.ID, Text: text, At: s.mt()}
 	ref := id
 	id, err = s.resolveIssueID(org, id)
 	if err != nil {
@@ -682,7 +669,7 @@ func (s *Service) AddIssueComment(p *model.Principal, org, id string, in Comment
 	}
 	mu := s.issueLock(org, id)
 	mu.Lock()
-	i, err := s.Store.AddIssueComment(org, id, c)
+	i, err := s.addCommentWithOrigin(p, org, id, c)
 	mu.Unlock()
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, issueNotFound(ref)
@@ -691,7 +678,19 @@ func (s *Service) AddIssueComment(p *model.Principal, org, id string, in Comment
 		return nil, err
 	}
 	s.Audit(p, "issue.update", org, map[string]any{"id": i.ID})
-	return s.presentIssue(i)
+	return s.presentIssue(s.restrictIssue(p, org, i))
+}
+
+// addCommentWithOrigin 加留言並延續來源紀錄(拿著 issueLock)。新的雜湊用「加之前 + 這一則」算(見 extendOrigin)
+func (s *Service) addCommentWithOrigin(p *model.Principal, org, id string, c model.Comment) (*model.Issue, error) {
+	before, berr := s.Store.GetIssue(org, id)
+	i, err := s.Store.AddIssueComment(org, id, c)
+	if err == nil && berr == nil {
+		after := *before
+		after.Comments = append(append([]model.Comment{}, before.Comments...), c)
+		s.extendOrigin(org, originIssue, id, issueSeal(*before), issueSeal(after), s.originWriter(p, org))
+	}
+	return i, err
 }
 
 func sameComments(a, b []model.Comment) bool {

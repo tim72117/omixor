@@ -47,6 +47,25 @@ func withoutExtraTables(golden, actual []manifestTable) []manifestTable {
 	return out
 }
 
+// withoutModuleTables 去掉模組遷移記錄表登記的資料表(啟用或脫離的模組都算;脫離的另外用警告提醒)。golden 有的表照常比對
+func withoutModuleTables(golden, actual []manifestTable, module map[string]bool) []manifestTable {
+	if len(module) == 0 {
+		return actual
+	}
+	gold := map[string]bool{}
+	for _, g := range golden {
+		gold[g.Name] = true
+	}
+	out := make([]manifestTable, 0, len(actual))
+	for _, a := range actual {
+		if module[a.Name] && !gold[a.Name] {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // SchemaChecker 是可選介面:有資料庫的 store(PG)才有;檔案模式沒有。service 用型別斷言。
 type SchemaChecker interface {
 	CheckSchema() (*model.SchemaReport, error)
@@ -186,9 +205,16 @@ func (p *PG) CheckSchema() (*model.SchemaReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	rep := compareSchema(golden, withoutExtraTables(golden, actual))
 	c, cancel := ctx()
 	defer cancel()
+	modTables, err := p.ledgerTableSet(c)
+	if err != nil {
+		return nil, err
+	}
+	rep := compareSchema(golden, withoutModuleTables(golden, withoutExtraTables(golden, actual), modTables))
+	if rep.Warnings, err = p.detachedWarnings(c); err != nil {
+		return nil, err
+	}
 	v, _, err := currentSchemaVersion(c, p.pool)
 	if err != nil {
 		return nil, err

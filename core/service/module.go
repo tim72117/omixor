@@ -17,6 +17,33 @@ func (s *Service) RequireOrgAdmin(p *model.Principal, org string) error {
 	return s.needOrgAdmin(p, org)
 }
 
+// RequireWebPublisher 對外發布(模組把內容寫到第三方、使用者看得到的地方)的共用門檻:只有網頁登入的組織管理員。
+// omx_ token(代理、CLI)、OAuth、角色憑證一律 403 —— 代理用的就是使用者的 omx_ token,所以不能讓 token 發布。
+// p.Browser 只由宿主的網頁登入層設定。confirm: true 由模組自己檢查(宿主的網頁層另外擋、限頻、稽核)
+func (s *Service) RequireWebPublisher(p *model.Principal, org string) error {
+	if !p.Browser || p.Agent != nil || p.ReadOnly || p.Via == model.ViaOAuth {
+		return fail(403, "publishing is only available to a person in the signed-in web UI; tokens, MCP connections and agents cannot publish")
+	}
+	return s.needOrgAdmin(p, org)
+}
+
+// FeatureEnabled 組織的某個功能實際開不開(系統層 && 組織層 && 頁面規則)。不做授權:呼叫端先授權
+func (s *Service) FeatureEnabled(org, key string) (bool, error) { return s.featureEnabled(org, key) }
+
+// RequireFeature 組織沒開這個功能就 403。模組在「建立新工作」的 service 方法裡呼叫(REST、MCP 等所有入口一起擋)。不做授權:呼叫端先授權
+func (s *Service) RequireFeature(org, key string) error {
+	on, err := s.featureEnabled(org, key)
+	if err != nil || on {
+		return err
+	}
+	return fail(403, "%s", FeatureOffMessage(key))
+}
+
+// FeatureOffMessage 功能關閉時的拒絕訊息(MCP 的工具門檻共用;會給 LLM 看,所以是英文)
+func FeatureOffMessage(key string) string {
+	return "The " + key + " feature is turned off for this organization, so this is not available. An organization admin can turn it on in the system settings."
+}
+
 // NowTime 現在時間(到秒;測試可以換 Service 的時鐘)
 func (s *Service) NowTime() model.Time { return s.mt() }
 

@@ -61,7 +61,7 @@ func LegacyActorString(rec ActorRecord, email, userID string, f LegacyForm) stri
 		if f == LegacyAgentID {
 			return rec.Handle
 		}
-		return "agent:" + rec.Handle
+		return AgentPrefix + rec.Handle
 	case ActorKindSystem:
 		if f == LegacyAgentID { // 角色已刪又對不上的 assignee 是 sys_legacy_<雜湊>(名稱 = 原值),照原值輸出;其他系統 actor 不是角色
 			if rec.ID != "sys_legacy_unknown" && strings.HasPrefix(rec.ID, "sys_legacy_") {

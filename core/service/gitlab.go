@@ -132,6 +132,8 @@ func (s *Service) resolveGitLabUser(g *gitlabauth.User) (*model.User, error) {
 		via: "gitlab", detail: detail,
 		noEmail: fail(403, "這個 GitLab 帳號沒有確認過的 email,請先在 GitLab 完成 email 確認"),
 		pending: "管理員已經用這個 email(%s)預先加入你,但這台伺服器不會自動把 GitLab 帳號對上預先加入的名單。請先讓管理員移除這筆,或請伺服器管理員開 OMIXOR_GITLAB_TRUST_MAIL",
+		pendingHost: "%s 是這台本機守護服務的本機使用者(OMIXOR_LOCAL_USER),移除不掉,GitLab 帳號預設也不會自動對上。" +
+			"先確認 GitLab 的 email 是確認過、不能冒用的,再加 OMIXOR_GITLAB_TRUST_MAIL=true 重新啟動,然後重新登入",
 	}
 	existing := false // 已經有 gitlab:<id> 帳號
 	if _, err := s.Store.UserByEvoleapID(x.key); err == nil {
@@ -175,7 +177,7 @@ func (s *Service) resolveGitLabUser(g *gitlabauth.User) (*model.User, error) {
 	if old != nil {
 		want = old.Email
 	} else {
-		want = directoryEmail(s.LDAPEmailDomain, entry.ID, entry.Email)
+		want = directoryEmail(s.LDAPSettings().EmailDomain, entry.ID, entry.Email)
 	}
 	if !strings.EqualFold(want, email) {
 		return nil, denied("ldap-email-differs", "這個 GitLab 帳號的 email 和對應的 LDAP 帳號不同,不能登入。請把 GitLab 的 email 改成公司目錄裡的,或聯絡管理員")
@@ -186,7 +188,7 @@ func (s *Service) resolveGitLabUser(g *gitlabauth.User) (*model.User, error) {
 // gitlabDirectoryEntry GitLab 帳號掛的 LDAP 身分在 omixor 的目錄裡是哪個帳號;查不到或指到不只一個帳號回 nil。
 // 目錄本身出問題(或沒有能查的目錄)回 502
 func (s *Service) gitlabDirectoryEntry(g *gitlabauth.User) (*ldapauth.Identity, error) {
-	dir, ok := s.LDAP.(DirectoryLookup)
+	dir, ok := s.LDAPSettings().Dir.(DirectoryLookup)
 	if !ok {
 		log.Print("GitLab 併帳號:沒有能用 DN 查詢的 LDAP 目錄")
 		return nil, fail(502, "目前查不到 LDAP 目錄,請稍後再試")

@@ -30,7 +30,7 @@ func (s *Service) agentFailed(ip string) int {
 
 // AuthenticateAgent 驗證角色憑證(agentId + secret),通過回傳角色身分的 Principal(Agent 欄位有組織、角色、綁定任務)。
 //   - 失敗一律回同一個 401(不洩漏角色或憑證存不存在、是逾時還是任務結束);同一來源 ip 一分鐘內失敗超過 10 次回 429
-//   - 逾時、任務不在進行中(done、blocked、canceled、重新排隊)、角色被刪都會失敗
+//   - 逾時、任務不在進行中(done、blocked、canceled、重新排隊)、角色被刪、領取者的帳號停用都會失敗
 //   - 雜湊與角色 id 都用 constant-time 比對
 func (s *Service) AuthenticateAgent(agentID, secret, ip string) (*model.Principal, error) {
 	if s.agentBlocked(ip) {
@@ -72,6 +72,12 @@ func (s *Service) AuthenticateAgent(agentID, secret, ip string) (*model.Principa
 	if err != nil || t.Status != "inProgress" || t.AgentID != cr.AgentID {
 		return deny()
 	}
+	// 停用時本來就會撤銷(user_logins.go);這裡再擋一次:撤銷做到一半失敗、和領取同時發生、或舊版停用的帳號
+	if off, err := s.userDisabled(t.ClaimedBy); err != nil {
+		return nil, ErrAuthInternal
+	} else if off {
+		return deny()
+	}
 	g, err := s.Store.GetAgent(cr.Org, cr.AgentID)
 	if err != nil || !g.Active { // 角色停用之後,它手上已簽出的憑證也立刻失效(不是等任務結束或憑證逾時)
 		return deny()
@@ -81,9 +87,13 @@ func (s *Service) AuthenticateAgent(agentID, secret, ip string) (*model.Principa
 		return nil, ErrAuthInternal
 	}
 	name := "agent:" + g.ID // 暫時保留偽裝的 User(C-2 換掉署名之後移除)
+	identity := &model.AgentIdentity{Org: cr.Org, AgentID: g.ID, TaskID: cr.TaskID}
+	if cr.OwnerOnly {
+		identity.Restrict = &model.ContentRestriction{Owner: t.ClaimedBy, Allow: cr.Allow}
+	}
 	return &model.Principal{
 		User:  model.User{ID: name, Email: name, Name: g.Name, Role: "member"},
-		Agent: &model.AgentIdentity{Org: cr.Org, AgentID: g.ID, TaskID: cr.TaskID},
+		Agent: identity,
 		Actor: actor,
 		Via:   model.ViaAgentCredential,
 	}, nil

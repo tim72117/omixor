@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -139,7 +140,41 @@ func (s *Service) ClaimTask(p *model.Principal, org string, in ClaimInput) (*Cla
 	if pick == nil {
 		return &ClaimResult{Agent: g}, nil
 	}
-	return s.claimPicked(p, org, g, pick)
+	// 來源、雜湊、讀取限制用同一份走訪(領取不改內容)
+	var snap claimSnapshot
+	if in.Origin || in.OwnerOnly {
+		snap = s.claimContent(p, org, *pick)
+	}
+	var restrict *claimSnapshot
+	if in.OwnerOnly {
+		restrict = &snap
+	}
+	res, err := s.claimPicked(p, org, g, pick, restrict)
+	if err == nil && in.Origin {
+		res.Task.Origin = snap.origin
+	}
+	return res, err
+}
+
+// claimSnapshot 領取當下的內容:來源與擁有者看得到的文字雜湊
+type claimSnapshot struct {
+	origin *model.TaskOrigin
+	allow  []string
+}
+
+// claimContent 算不出來(讀取失敗)只記操作紀錄、回空的:沒有來源,runner 就放掉領取;讀取限制什麼都不放行。
+// 不讓領取失敗:任務鎖住之後才回錯誤的話,沒有人拿得到憑證
+func (s *Service) claimContent(p *model.Principal, org string, t model.AgentTask) claimSnapshot {
+	r := s.newContentReader(org)
+	w, err := s.callerWalk(p, r)
+	if err == nil {
+		var o model.TaskOrigin
+		if o, err = r.judge(w.me).origin(w, t); err == nil {
+			return claimSnapshot{origin: &o, allow: w.visibleHashes()}
+		}
+	}
+	s.Audit(p, "content.origin.error", org, map[string]any{"kind": originTask, "ref": t.ID, "error": auditErrText(err)})
+	return claimSnapshot{}
 }
 
 // sortQueued 待領取任務的順序:優先度高的在前,同優先度先建立的在前
@@ -157,7 +192,7 @@ func sortQueued(queued []model.AgentTask) {
 }
 
 // claimPicked 領取挑好的任務:條件式鎖定、發憑證(呼叫端要拿著 agents.mu)
-func (s *Service) claimPicked(p *model.Principal, org string, g *model.Agent, pick *model.AgentTask) (*ClaimResult, error) {
+func (s *Service) claimPicked(p *model.Principal, org string, g *model.Agent, pick *model.AgentTask, restrict *claimSnapshot) (*ClaimResult, error) {
 	me, err := s.callerActorID(p, org)
 	if err != nil {
 		return nil, err
@@ -188,6 +223,9 @@ func (s *Service) claimPicked(p *model.Principal, org string, g *model.Agent, pi
 	}
 	cred := model.AgentCredential{Org: org, AgentID: g.ID, TaskID: claimed.ID, Hash: HashToken(secret),
 		IssuedAt: nowT, ExpiresAt: lock}
+	if restrict != nil {
+		cred.OwnerOnly, cred.Allow = true, restrict.allow
+	}
 	if err := s.Store.SaveAgentCredential(cred); err != nil { // 同任務舊的憑證一併作廢
 		_ = s.Store.UpdateAgentTask(org, *pick) // 憑證沒存成:還原任務,免得鎖住卻沒人拿得到憑證
 		return nil, err
@@ -300,7 +338,7 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 			renewed = true
 		}()
 		if note != "" {
-			x.Notes = append(x.Notes, model.AgentTaskNote{ID: uuid(), Author: noteBy, Text: note, At: s.mt()})
+			x.Notes = append(x.Notes, model.AgentTaskNote{ID: model.NewUUID(), Author: noteBy, Text: note, At: s.mt()})
 		}
 		if in.Status != nil {
 			x.Status = *in.Status
@@ -315,6 +353,7 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 	if err != nil {
 		return nil, err
 	}
+	s.extendTaskOrigin(org, *t, *updated, s.reportWriters(p, org, *t, *updated, note, in.FromRole)...)
 	if in.Status != nil && *in.Status != t.Status { // 變成 done、blocked:依組織鏈回報給建立者
 		s.chainReport(p, org, updated, note)
 		if updated.Status == "done" { // 結果貼回來源 Issue(用回報前的連結:這次新增的連結多半是產出,不是來源)
@@ -328,7 +367,7 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 			s.noteTaskResult(p, org, *t, firstNonEmpty(result, note))
 		}
 	}
-	if updated, err = s.presentTask(updated); err != nil {
+	if updated, err = s.presentTask(s.restrictTask(p, org, updated)); err != nil {
 		return nil, err
 	}
 	if renewed && updated.LockedUntil != nil {
@@ -340,6 +379,26 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 		s.Audit(p, "agent.task."+*in.Status, org, map[string]any{"task": t.ID, "agent": t.AgentID})
 	}
 	return updated, nil
+}
+
+// reportWriters 回報寫進任務的內容記在誰名下:沒有帶內容(只改狀態)不記;角色寫的(角色身分,或 runner 代寫)記角色
+// (下次要人手動開始)與領取者
+func (s *Service) reportWriters(p *model.Principal, org string, before, after model.AgentTask, note string, fromRole bool) []string {
+	if note == "" && before.Result == after.Result && slices.Equal(before.Links, after.Links) {
+		return nil
+	}
+	writer := before.ClaimedBy
+	if p.Agent == nil || writer == "" {
+		writer = s.originWriter(p, org)
+	}
+	if p.Agent == nil && !fromRole {
+		return []string{writer}
+	}
+	role, err := s.agentActorID(org, before.AgentID)
+	if err != nil {
+		role = model.SystemActorOmixor
+	}
+	return []string{writer, role}
 }
 
 // ClaimNext 從全部啟用中角色的待領取任務挑優先度最高(同優先度最舊)的一筆領走(組織成員;角色身分不能領)。
@@ -395,7 +454,7 @@ func (s *Service) ClaimNext(p *model.Principal, org, agentID string) (*ClaimResu
 	sortQueued(queued)
 	for _, t := range queued {
 		pick := t
-		res, err := s.claimPicked(p, org, byID[t.AgentID], &pick)
+		res, err := s.claimPicked(p, org, byID[t.AgentID], &pick, nil)
 		if err != nil {
 			if Code(err) == 409 { // 被別人搶先:換下一筆
 				continue
@@ -439,12 +498,29 @@ func (s *Service) ReleaseTask(p *model.Principal, org, id, reason string) (*mode
 	}
 	u, err := s.saveTaskChange(org, *t, func(x *model.AgentTask) {
 		x.Status = "queued"
-		x.Notes = append(x.Notes, model.AgentTaskNote{ID: uuid(), Author: who, Text: text, At: s.mt()})
+		x.Notes = append(x.Notes, model.AgentTaskNote{ID: model.NewUUID(), Author: who, Text: text, At: s.mt()})
 	})
 	if err == nil {
+		writer := ""
+		if strings.TrimSpace(reason) != "" { // 沒附原因就沒帶內容
+			writer = who
+		}
+		s.extendTaskOrigin(org, *t, *u, writer)
 		s.Audit(p, "agent.task.release", org, map[string]any{"task": t.ID, "agent": t.AgentID})
 	}
 	return s.presentTaskErr(u, err)
+}
+
+// releaseWithSystemNote 進行中的任務退回待領取,留一則系統署名的備註(憑證由 saveTaskChange 作廢)。呼叫端要拿著 agents.mu
+func (s *Service) releaseWithSystemNote(org string, t model.AgentTask, note string) (*model.AgentTask, error) {
+	u, err := s.saveTaskChange(org, t, func(x *model.AgentTask) {
+		x.Status = "queued"
+		x.Notes = append(x.Notes, model.AgentTaskNote{ID: model.NewUUID(), Author: model.SystemActorOmixor, Text: note, At: s.mt()})
+	})
+	if err == nil {
+		s.extendTaskOrigin(org, t, *u, "")
+	}
+	return u, err
 }
 
 // expireLeases 把「進行中但領取租約已逾時」的任務退回待領取:留一則系統署名的備註、作廢憑證(saveTaskChange)、寫稽核。
@@ -459,11 +535,7 @@ func (s *Service) expireLeases(org string, now time.Time) error {
 		if !t.LeaseExpired(now) {
 			continue
 		}
-		u, err := s.saveTaskChange(org, t, func(x *model.AgentTask) {
-			x.Status = "queued"
-			x.Notes = append(x.Notes, model.AgentTaskNote{ID: uuid(), Author: model.SystemActorOmixor,
-				Text: "領取逾時(原領取者未回報),已自動退回待領取", At: s.mt()})
-		})
+		u, err := s.releaseWithSystemNote(org, t, "領取逾時(原領取者未回報),已自動退回待領取")
 		if err != nil {
 			firstErr = err
 			continue

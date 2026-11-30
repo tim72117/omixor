@@ -21,6 +21,7 @@ require (
 	github.com/xi2/xz v0.0.0-20171230120015-48954b6210f8 // indirect
 	golang.org/x/crypto v0.31.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
+	golang.org/x/term v0.36.0 // indirect
 	golang.org/x/text v0.21.0 // indirect
 )
 

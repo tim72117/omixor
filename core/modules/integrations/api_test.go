@@ -1,14 +1,13 @@
 package integrations_test
 
 import (
-	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"omixor-core/api"
 	"omixor-core/client"
+	"omixor-core/evoleap/evoleaptest"
 	"omixor-core/model"
 	"omixor-core/module"
 	"omixor-core/modules/integrations"
@@ -20,35 +19,22 @@ import (
 // 有編進模組時(這個測試套件 import 了模組):API 的行為和搬之前一樣(從 core/api/integration_test.go 搬過來)。
 // 沒編進模組的情況在 core/api/integration_test.go 測(那個套件不 import 模組)。
 
-// 假的 evoleap /api/me
-func fakeEvoleap(t *testing.T) *httptest.Server {
-	users := map[string]string{
-		"evo-boss":  `{"user":{"id":"e1","email":"Boss@Example.com","name":"老闆","google":true}}`,
-		"evo-alice": `{"user":{"id":"e2","email":"alice@example.com","name":"Alice","google":true}}`,
-	}
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if u, ok := users[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]; ok {
-			w.Write([]byte(u))
-			return
-		}
-		w.Write([]byte(`{"user":null}`))
-	}))
-	t.Cleanup(s.Close)
-	return s
-}
-
 type env struct {
 	t   *testing.T
 	srv *httptest.Server
 	st  store.Store
+	svc *service.Service
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...func(*service.Service)) *env {
 	st := storetest.New(t)
-	svc := &service.Service{Store: st, Evoleap: fakeEvoleap(t).URL, Bootstrap: "boss@example.com", TTL: 90 * 24 * time.Hour, LoginPerIP: 1000, LoginTotal: 1000}
+	svc := &service.Service{Store: st, Evoleap: evoleaptest.Me(t).URL, Bootstrap: "boss@example.com", TTL: 90 * 24 * time.Hour, LoginPerIP: 1000, LoginTotal: 1000}
+	for _, o := range opts {
+		o(svc)
+	}
 	srv := httptest.NewServer(api.New(svc).Handler())
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, st: st}
+	return &env{t: t, srv: srv, st: st, svc: svc}
 }
 
 func (e *env) login(evo string) *client.Client {

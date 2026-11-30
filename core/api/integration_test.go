@@ -72,3 +72,21 @@ func TestWithoutIntegrationsModule(t *testing.T) {
 		}
 	}
 }
+
+// 組織憑證是核心機制(core/orgcreds),不屬於任何模組:沒編進任何模組(沒有登記種類)時路由照樣在,列表是空的、設定一律 400
+func TestOrgCredentialRoutesExistWithoutModules(t *testing.T) {
+	e := newEnv(t)
+	boss := e.login("evo-boss")
+	if _, err := boss.CreateOrg("o1", "組織一"); err != nil {
+		t.Fatal(err)
+	}
+	var l []map[string]any
+	if err := boss.Do("GET", "/api/orgs/o1/integrations/credentials", nil, &l); err != nil || len(l) != 0 {
+		t.Fatal(l, err)
+	}
+	for _, p := range []string{"", "/delete", "/test"} {
+		if err := boss.Do("POST", "/api/orgs/o1/integrations/credentials/github"+p, map[string]any{"token": "x"}, nil); status(err) != 400 {
+			t.Fatal(p, "沒登記的種類要 400", err)
+		}
+	}
+}

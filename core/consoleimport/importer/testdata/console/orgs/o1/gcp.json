@@ -1,0 +1,1 @@
+{"connection": "gcp", "jobs": ["nightly"], "project": "acme-prod-1", "region": "asia-east1", "services": ["web"]}

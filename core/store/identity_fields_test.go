@@ -4,21 +4,10 @@ package store
 // 鎖等待與釋放、背景補外鍵、整體預算用完只警告;「誰」的欄位清單(給 actor 遷移用)
 
 import (
-	"bytes"
 	"context"
-	"log"
-	"os"
 	"strings"
 	"testing"
 )
-
-func captureLog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	return &buf
-}
 
 // 「誰」的欄位清單(給 actor 遷移用)涵蓋所有身分欄位:每個表與欄位都存在、型別是 text;actor 的種類欄位也在。
 // 同時確認身分登記層沒有部署:沒有登記表、身分函式、_ref 欄位(project_ref 除外)與 fk_p_ 外鍵
