@@ -70,7 +70,7 @@ test("選項整理:去空白、去重、最多一個建議;草稿檢查與送出
   d.sourceIssue = "bad";
   assert.ok(/來源 Issue/.test(draftProblem(d)));
   d.sourceIssue = "iss-37";
-  assert.deepEqual(buildAddArgs(d), { kind: "decision", title: "要不要上線", options: [{ label: "好", recommended: true }, { label: "不好" }], source_issue: "ISS-37" });
+  assert.deepEqual(buildAddArgs(d), { kind: "decision", title: "要不要上線", options: [{ label: "好", recommended: true }, { label: "不好" }], sourceIssue: "ISS-37" });
   const h = { ...emptyDraft(), kind: "help" as const, title: "備份 Cloud SQL", body: " 背景 " };
   assert.equal(draftProblem(h), "", "help 不需要選項");
   assert.deepEqual(buildAddArgs(h), { kind: "help", title: "備份 Cloud SQL", body: "背景" }, "help 不帶 options");

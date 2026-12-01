@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ViewStore, type LoadResult, type StoreClock } from "../src/lib/viewStore.ts";
-import { actionQuery } from "../src/lib/queries.ts";
+import { paramQuery, storeQuery } from "../src/server/query.ts";
 
 function fakeClock() {
   let now = 0;
@@ -184,7 +184,7 @@ test("沒人看的筆數超過上限時丟掉最舊的", async () => {
 });
 
 test("請求數:開頁(每個 view 5 個元件)+ 一次通知", async () => {
-  // 以前:每個 useView 各自讀,每個主題通知 5 次。現在:掛載 1 次、通知 1 次
+  // 以前:每個元件各自讀,每個主題通知 5 次。現在:掛載 1 次、通知 1 次
   const { store, srv, advance } = setup();
   for (let i = 0; i < 5; i++) store.subscribe("view:issues", srv.load, ["issues"], {}, () => {});
   srv.calls[0].resolve({ data: [] });
@@ -198,17 +198,16 @@ test("請求數:開頁(每個 view 5 個元件)+ 一次通知", async () => {
 
 // ---- 受限專案:看不到的資料不能留在快取,也不能跑到別的 key ----
 
-/** 假的 action 端點:記下每次送出的參數,回應由測試決定 */
+/** 假的有參數查詢:記下每次送出的參數,回應由測試決定 */
 function fakeCabinet() {
   const sent: string[] = [];
   const denied = new Set<string>();
-  const post = async (_path: string, body: unknown): Promise<LoadResult> => {
-    const { project } = body as { project: string };
+  const fetch = paramQuery("cabinet", async ({ project }: { project: string }) => {
     sent.push(project);
     if (denied.has(project)) throw Object.assign(new Error(`找不到專案 ${project}`), { status: 404 });
-    return { data: { project } };
-  };
-  const query = (project: string) => actionQuery("cabinet_query", { project }, post);
+    return { project };
+  });
+  const query = (project: string) => storeQuery(fetch({ project }));
   return { sent, denied, query };
 }
 
@@ -222,7 +221,7 @@ test("每個 key 重讀時只用自己的參數,元件換了參數也一樣", as
   const store = new ViewStore({ clock: c.clock, debounceMs: 80 });
   const api = fakeCabinet();
   const args = { project: "" };
-  const none = actionQuery("cabinet_query", args, async (_p, body) => ({ data: body }));
+  const none = storeQuery(paramQuery("cabinet", async (a: { project: string }) => a)(args));
   args.project = "PRJ-1"; // 呼叫端改了參數物件
   assert.deepEqual((await none.load()).data, { project: "" });
 
@@ -280,7 +279,7 @@ test("離開後才回來的錯誤也不留著", async () => {
   assert.equal(store.has("view:issues"), false);
 });
 
-test("沒人看的 action 查詢,收到它聽過的主題一樣失效(專案選單不能一直列出被移出的專案)", async () => {
+test("沒人看的有參數查詢,收到它聽過的主題一樣失效(專案選單不能一直列出被移出的專案)", async () => {
   const c = fakeClock();
   const store = new ViewStore({ clock: c.clock });
   const api = fakeCabinet();

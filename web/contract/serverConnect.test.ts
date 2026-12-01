@@ -1,37 +1,38 @@
-// 瀏覽器授權(使用 GitHub / GitLab / Google 登入):view 的欄位、動作的路由、應用程式憑證、授權網址檢查
+// 瀏覽器授權(使用 GitHub / GitLab / Google 登入):各平台資料的授權欄位、開始與完成的路由、應用程式憑證、授權網址檢查
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appCredentialJSON, authorizeURL, connectResultText } from "../src/server/connect.ts";
+import { appCredentialJSON, authorizeURL, connectResultText, finishConnect, startConnect, withConnect } from "../src/server/connect.ts";
+import { githubView } from "../src/server/github.ts";
+import { gitlabView } from "../src/server/gitlab.ts";
 import { credentialBody } from "../src/server/credentials.ts";
 import { make, statusOf } from "./serverHarness.ts";
 
 const I = "/api/orgs/b/integrations";
 const status = { available: true, redirectUri: "https://example.test/api/integrations/github/oauth/callback", pending: false, junk: "x" };
 
-test("view:組織管理員多了授權狀態與應用程式憑證;成員沒有;讀不到就不加", async () => {
+test("組織管理員多了授權狀態與應用程式憑證;成員沒有;讀不到就不加", async () => {
   const creds = [{ kind: "github_app", configured: true, account: "client Iv23", clientSecret: "LEAK" }, { kind: "github", method: "oauth", configured: true, account: "octo", needsReauth: true }];
-  const a = make("b", { [I + "/credentials"]: creds, [I + "/connect/github"]: status });
-  const v = (await a.adapter.get("/api/view/github")) as any;
+  make("b", { [I + "/credentials"]: creds, [I + "/connect/github"]: status });
+  const v = await withConnect("github", githubView());
   assert.deepEqual(v.login, { available: true, redirectUri: status.redirectUri, pending: false });
-  assert.equal(v.appCredential.account, "client Iv23");
+  assert.equal(v.appCredential!.account, "client Iv23");
   assert.equal(v.orgCredential.needsReauth, true);
   const member = make("a", {});
-  const m = (await member.adapter.get("/api/view/github")) as any;
-  assert.equal(m.login, undefined);
+  assert.equal((await withConnect("github", githubView())).login, undefined);
   assert.ok(!member.calls.some((c) => c.includes("/connect/")));
-  const old = (await make("b", {}).adapter.get("/api/view/gitlab")) as any;
-  assert.equal(old.login, undefined);
+  make("b", {});
+  assert.equal((await withConnect("gitlab", gitlabView())).login, undefined);
 });
 
 test("開始與完成的路由;只有完成是寫入;不認得的種類 400", async () => {
-  const a = make("b", { [I + "/connect/gcp"]: { result: { url: "u" } } });
-  const start = await a.adapter.post("/api/action/org_connect_start", { kind: "gcp" });
-  assert.equal(start.write, false);
-  const finish = await a.adapter.post("/api/action/org_connect_finish", { kind: "gcp" });
-  assert.equal(finish.write, true);
-  assert.deepEqual(finish.data, {});
-  assert.deepEqual(a.calls.filter((c) => c.startsWith("POST")), [`POST ${I}/connect/gcp {}`, `POST ${I}/connect/gcp/finish {}`]);
-  assert.equal(await statusOf(a.adapter.post("/api/action/org_connect_start", { kind: "../x" })), 400);
+  const a = make("b", { [I + "/connect/gcp"]: { url: "u" } });
+  assert.deepEqual(await startConnect("gcp"), { url: "u" });
+  assert.equal(a.writes(), 0);
+  await finishConnect("gcp");
+  assert.equal(a.writes(), 1);
+  assert.deepEqual(a.posts(), [`POST ${I}/connect/gcp {}`, `POST ${I}/connect/gcp/finish {}`]);
+  assert.equal(await statusOf(startConnect("../x" as any)), 400);
+  assert.equal(a.posts().length, 2);
 });
 
 test("應用程式憑證的內容與授權網址檢查", () => {

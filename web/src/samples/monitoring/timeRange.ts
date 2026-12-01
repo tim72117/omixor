@@ -1,5 +1,5 @@
 // 工具列的時間範圍(原本在 sections/monitoring/MonitoringView.tsx;只有範例分頁用)
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { TIME_RANGE } from "../../models";
 import type { Nav } from "../../types";
 

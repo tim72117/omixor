@@ -1,15 +1,16 @@
 // 粉絲專頁的草稿分頁:清單(跟著即時更新重讀)、編輯、發佈與排程、發佈結果不明時的人工確認。
 // 衝突處理(別人或 AI 同時改)的規則在 draftSync.ts;後端用 version 擋掉舊版本的寫入(409)。
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { action, ApiError, uploadImage, useActionQuery, useRun } from "../../api";
+import { ApiError, uploadImage, useQuery, useRun } from "../../api";
 import { Banner } from "../../components/Callout";
 import { Card } from "../../components/Card";
 import { useConfirm } from "../../components/Confirm";
 import { Pill } from "../../components/Pill";
 import { dateTime, relative } from "../../lib/format";
 import { attachmentSrc } from "../../server/scope";
+import { deleteDraft, fbDraftsQuery, publishDraft, resolveDraft, saveDraft } from "./api";
 import { blank, fromDraft, loaded, syncDraft, type Edit, type EditState } from "./draftSync";
-import { attachmentId, draftTitle, localInputToIso, resolveDialog, scheduleDue, scheduleProblem, STATE_COLOR, STATE_LABEL, unlinkedSchedule, type Draft, type DraftList, type ResolveOutcome } from "./model";
+import { attachmentId, draftTitle, localInputToIso, resolveDialog, scheduleDue, scheduleProblem, STATE_COLOR, STATE_LABEL, unlinkedSchedule, type Draft, type ResolveOutcome } from "./model";
 import css from "./facebook.module.css";
 
 const LIST_LIMIT = 100;
@@ -17,7 +18,7 @@ const LIST_LIMIT = 100;
 type Props = { pageId: string; pages: { id: string; name: string }[]; canPublish: boolean; orgId: string };
 
 export function DraftsPanel({ pageId, pages, canPublish, orgId }: Props) {
-  const q = useActionQuery<DraftList>("fb_drafts", { state: "all", limit: LIST_LIMIT });
+  const q = useQuery(fbDraftsQuery({ state: "all", limit: LIST_LIMIT }));
   const [state, setState] = useState<EditState>(() => loaded(blank(pageId)));
   const { edit } = state;
   const [dlg, ask] = useConfirm();
@@ -47,7 +48,7 @@ export function DraftsPanel({ pageId, pages, canPublish, orgId }: Props) {
   /** 存好,回傳草稿(新的會拿到 id)。版本不符時重讀,畫面上打的字保留 */
   const save = async (): Promise<Draft> => {
     try {
-      const d = await action<Draft>("fb_draft_save", body());
+      const d = await saveDraft(body());
       setState(loaded(fromDraft(d)));
       q.reload();
       return d;
@@ -68,7 +69,7 @@ export function DraftsPanel({ pageId, pages, canPublish, orgId }: Props) {
       buttons: [{ label: schedule ? "排程" : "發佈", primary: true, onClick: () => void run(async () => {
         const d = await save();
         try {
-          await action("fb_draft_publish", { id: d.id, version: d.version, confirm: true, ...(schedule ? { when: iso } : {}) });
+          await publishDraft(d.id, { version: d.version, confirm: true, ...(schedule ? { when: iso } : {}) });
         } finally {
           q.reload(); // 失敗也要重讀:草稿可能變成結果不明
         }
@@ -78,7 +79,7 @@ export function DraftsPanel({ pageId, pages, canPublish, orgId }: Props) {
   };
   const remove = () => ask({
     title: "刪除這份草稿?", message: draftTitle({ message: edit.message, link: edit.link, imageAttachment: edit.image }),
-    buttons: [{ label: "刪除", danger: true, onClick: () => void run(async () => { await action("fb_draft_delete", { id: edit.id }); pick(); q.reload(); }) }],
+    buttons: [{ label: "刪除", danger: true, onClick: () => void run(async () => { await deleteDraft(edit.id!); pick(); q.reload(); }) }],
   });
   const resolve = (outcome: ResolveOutcome) => {
     if (!saved) return;
@@ -86,7 +87,7 @@ export function DraftsPanel({ pageId, pages, canPublish, orgId }: Props) {
     ask({
       title, message,
       buttons: [{ label: button, primary: true, onClick: () => void run(async () => {
-        const d = await action<Draft>("fb_draft_resolve", { id: edit.id, outcome, confirm: true });
+        const d = await resolveDraft(edit.id!, { outcome, confirm: true });
         pick(d);
         q.reload();
       }) }],

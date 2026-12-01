@@ -3,14 +3,15 @@
 // 節點是虛擬角色(agent:<id>)或組織成員(user:<email>)。核心依這張圖限制派工、自動回報。
 // 編輯先改在草稿,按「存檔」才整份送到核心(驗證失敗時草稿保留,錯誤原文顯示)。
 import { useMemo, useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { chainQuery, saveChain } from "../../server/chain";
 import { AgentAvatar } from "../../components/Avatar";
 import { Card } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
 import { Pill } from "../../components/Pill";
-import type { Agent, ChainEdge, OrgChain, OrgChainView } from "../../models";
+import type { Agent, ChainEdge } from "../../models";
 import { relative } from "../../lib/format";
 import css from "./automation.module.css";
 import { useAuto } from "./autoShared";
@@ -52,7 +53,7 @@ function layers(nodes: string[], edges: ChainEdge[]): string[][] {
 
 export function AutoChain() {
   const d = useAuto();
-  const [view, viewErr] = useView<OrgChainView>("org_chain", ["chain", "agents", "orgs"]);
+  const { data: view, error: viewErr } = useQuery(chainQuery, { topics: ["chain", "agents", "orgs"] });
   const agents = d.agents?.agents ?? [];
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const saved: ChainEdge[] = view?.chain?.edges ?? [];
@@ -83,7 +84,7 @@ export function AutoChain() {
 
   const change = (next: ChainEdge[]) => { setError(undefined); setDraft(next); };
   const save = () => run(async () => {
-    const r = await action<OrgChain>("chain_save", { edges: draft ?? [] });
+    const r = await saveChain(draft ?? []);
     setDraft(undefined);
     setSavedAt(r?.updatedAt);
   });

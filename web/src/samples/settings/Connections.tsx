@@ -1,6 +1,8 @@
 // 設定 › 連線:omixor 要呼叫的外部服務。每個連線 = 網址 + 一種通用的認證方式(Swift 的 SettingsConnectionsPane)
+// 沒有後端(伺服器的能力清單沒有 settings.connections)。原本在 sections/settings/SettingsConnections.tsx。
 import { useEffect, useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useRun } from "../../api";
+import { action, useView } from "../sampleStubs";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
@@ -9,8 +11,8 @@ import { Pill } from "../../components/Pill";
 import { Spinner } from "../../components/Spinner";
 import { Switch } from "../../components/Switch";
 import { AUTH_DETAIL, AUTH_KINDS, AUTH_LABEL, type AuthKind, type Connection, type ConnectionState, type ConnectionsView } from "../../models";
-import { Form, Row, Section } from "./form";
-import css from "./settings.module.css";
+import { Form, Row, Section } from "../../sections/settings/form";
+import css from "../../sections/settings/settings.module.css";
 import { StatusDot } from "../../components/StatusDot";
 import { disclosureClass } from "../../components/Disclosure";
 import { fieldClass } from "../../components/Field";

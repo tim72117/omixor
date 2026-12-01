@@ -1,7 +1,8 @@
 // 需要處理的任務卡:角色回報「需要協助」(blocked)的任務,看得到問題、能直接回覆。
 // 回覆(agent_task_reply):記成以你署名的備註、任務回到待領取;角色下次領取時會連同備註一起看到。
 import { useEffect, useRef, useState } from "react";
-import { action, useRun } from "../../api";
+import { useRun } from "../../api";
+import { cancelTask, replyTask } from "../../server/agents";
 import { AgentAvatar } from "../../components/Avatar";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { ErrorText } from "../../components/ErrorText";
@@ -50,8 +51,8 @@ function NeedsHelpItem({ task, agent, openTask, focused, showIssue, canReply }: 
       <AutoTextarea ariaLabel="回覆角色" placeholder="回覆角色(會記成你署名的備註,任務回到待領取,角色下次領取時看得到)" value={text} onChange={setText} />
       <div className="row gap8">
         <button className="btn small primary" disabled={busy || !!problem} title={problem || "送出回覆,任務回到待領取;自動的角色會接著執行,手動的要在派發列表按「開始執行」"}
-          onClick={() => run(async () => { await action("agent_task_reply", { id: task.id, text }); setText(""); })}>回覆並重新執行</button>
-        <button className="btn small danger" disabled={busy} onClick={() => run(() => action("agent_task_cancel", { id: task.id }))}>取消任務</button>
+          onClick={() => run(async () => { await replyTask(task.id, text); setText(""); })}>回覆並重新執行</button>
+        <button className="btn small danger" disabled={busy} onClick={() => run(() => cancelTask(task.id))}>取消任務</button>
       </div></>}
       <ErrorText>{error}</ErrorText>
     </div>

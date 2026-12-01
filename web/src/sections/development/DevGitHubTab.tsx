@@ -1,9 +1,8 @@
 // GitHub 的資料型別、狀態樣式與詳情元件(Actions 執行的 jobs / 步驟 / 失敗紀錄、PR 的檢查與變更檔案)。只讀。
 // 原本是開發進度 › GitHub 分頁(Swift 的 DevGitHubTab.swift);GitHub 分頁已併進 開發進度 › Repositories(DevReposTab.tsx),
 // 這裡只留給 Repositories 的 repo 詳情與 設定 › 程式碼倉庫 用的部分。
-// 資料:view github;動作:github_jobs、github_job_log、github_pull(見 omixor 文件櫃 DOC-32《console/docs/PORTING.md》)。
+// 型別與讀取在 server/github.ts。
 import { useEffect, useState } from "react";
-import { action } from "../../api";
 import { Banner } from "../../components/Callout";
 import { Card, cardTitleClass } from "../../components/Card";
 import { MarkdownText } from "../../components/Markdown";
@@ -11,28 +10,9 @@ import { Pill } from "../../components/Pill";
 import { SIcon } from "../../components/SIcon";
 import { relative } from "../../lib/format";
 import { ghStateLabel } from "../../lib/ciStatus";
-import type { OrgCredential } from "../../server/credentials";
+import { githubJobLog, githubJobs, githubPull, type GHChecks, type GHJob, type GHPull, type GHPullDetail, type GHRun } from "../../server/github";
 import ds from "./devShared.module.css";
 import css from "./DevGitHubTab.module.css";
-
-export type GHChecks = { total: number; success: number; failure: number; pending: number; skipped: number };
-export type GHPull = { repo: string; number: number; title: string; author: string; branch: string; base: string; draft: boolean; labels: string[]; reviewers: string[]; headSHA: string; createdAt?: string; updatedAt?: string; url: string; checks?: GHChecks | null };
-export type GHRun = { id: number; repo: string; workflow: string; title: string; branch: string; event: string; status: string; conclusion?: string | null; sha: string; actor: string; runNumber: number; attempt: number; createdAt?: string; startedAt?: string; updatedAt?: string; url: string };
-type GHStep = { number: number; name: string; status: string; conclusion?: string | null };
-type GHJob = { id: number; name: string; status: string; conclusion?: string | null; startedAt?: string; completedAt?: string; url: string; steps: GHStep[] };
-type GHFile = { filename: string; status: string; additions: number; deletions: number };
-type GHPullDetail = { pull: GHPull; body: string; additions: number; deletions: number; changedFiles: number; mergeableState: string; files: GHFile[] };
-export type Connection = { id: string; name: string; baseURL: string; isProduction?: boolean; auth: "oauth" | "approval" | "bearer" | "basic" | "none"; oauth: { clientId: string; hasClientSecret: boolean; [k: string]: unknown }; [k: string]: unknown };
-export type ConnState = { account?: string | null; busy?: boolean; error?: string | null; lastTest?: string | null };
-export type GitHubView = {
-  settings: { repos: string[]; connection: string };
-  snapshot: { repos: unknown[]; pulls: GHPull[]; runs: GHRun[]; fetchedAt?: string | null; busy: boolean; errors: Record<string, string>; error?: string | null };
-  connection: Connection | null; loggedIn: boolean; state: ConnState | null;
-  /** 讀寫組織設定(核心)的錯誤;追蹤的 repo 是組織的設定,token 留在這台 */
-  settingsError?: string;
-  /** omixor server:組織的憑證狀態與我能不能改組織設定(console 沒有這兩個欄位) */
-  orgCredential?: OrgCredential; canEdit?: boolean;
-};
 
 // MARK: - 狀態樣式(GHStyle)
 
@@ -88,13 +68,13 @@ export function RunDetail({ run: r }: { run: GHRun }) {
   const [log, setLog] = useState<string>();
   const [logError, setLogError] = useState<string>();
   useEffect(() => {
-    action<GHJob[]>("github_jobs", { repo: r.repo, run: r.id }).then((j) => { setJobs(Array.isArray(j) ? j : []); setError(undefined); })
+    githubJobs(r.repo, r.id).then((j) => { setJobs(Array.isArray(j) ? j : []); setError(undefined); })
       .catch((e) => setError(`讀不到工作:${e.message ?? e}`));
   }, [r.id, r.repo]);
   const loadLog = (id: number) => {
     setLogJob(id); setLog(undefined); setLogError(undefined);
-    action<string | { text: string }>("github_job_log", { repo: r.repo, job: id })
-      .then((x) => setLog(typeof x === "string" ? x : x?.text ?? JSON.stringify(x)))
+    githubJobLog(r.repo, id)
+      .then(setLog)
       .catch((e) => setLogError(`讀不到紀錄:${e.message ?? e}`));
   };
   const [icon, c] = runIcon(r);
@@ -148,7 +128,7 @@ export function PullDetail({ pull: p }: { pull: GHPull }) {
   const [detail, setDetail] = useState<GHPullDetail>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    action<GHPullDetail>("github_pull", { repo: p.repo, number: p.number }).then(setDetail).catch((e) => setError(`讀不到 PR:${e.message ?? e}`));
+    githubPull(p.repo, p.number).then(setDetail).catch((e) => setError(`讀不到 PR:${e.message ?? e}`));
   }, [p.repo, p.number]);
   const checks = detail?.pull?.checks ?? p.checks;
   const [icon, c] = checksIcon(checks);

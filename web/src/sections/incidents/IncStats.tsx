@@ -7,22 +7,21 @@ import css from "./incidents.module.css";
 import { SEVS, SevBadge, ackDelay, durationOf, fmtShort, isActive, sevColor, sevLabel, useInc } from "./incSupport";
 import { rowButtonClass } from "../../components/RowButton";
 import { tOrNow } from "../../lib/format";
+import { countIn, weekBuckets } from "./incStatsModel.ts";
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined);
 
 export function IncStats({ onSelect }: { onSelect: (id: string) => void }) {
   const { incidents } = useInc();
-  const since = Date.now() - 30 * 86400000;
+  const nowMs = Date.now();
+  const since = nowMs - 30 * 86400000;
   const recent = incidents.filter((i) => tOrNow(i.startedAt) >= since);
   const mtta = avg(recent.map(ackDelay).filter((x): x is number => x != null));
   const mttr = avg(recent.filter((i) => i.resolvedAt).map((i) => durationOf(i)));
   const bySev = SEVS.map((s) => ({ sev: sevLabel(s), n: recent.filter((i) => i.sev === s).length, c: color(sevColor(s)) }));
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const weekly = Array.from({ length: 5 }, (_, w) => {
-    const start = new Date(today); start.setDate(start.getDate() - 7 * (4 - w) - 7);
-    const end = new Date(start); end.setDate(end.getDate() + 7);
-    const row: Record<string, number | string> = { week: `${end.getMonth() + 1}/${end.getDate()}` };
-    SEVS.forEach((s) => (row[sevLabel(s)] = incidents.filter((i) => i.sev === s && tOrNow(i.startedAt) >= start.getTime() && tOrNow(i.startedAt) < end.getTime()).length));
+  const weekly = weekBuckets(nowMs).map((w) => {
+    const row: Record<string, number | string> = { week: w.label };
+    SEVS.forEach((s) => (row[sevLabel(s)] = countIn(incidents, s, w, nowMs)));
     return row;
   });
   const resolved = recent.filter((i) => i.resolvedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt));

@@ -1,8 +1,10 @@
 // 需要處理的資料 hook:AI 自動化 › 需要處理頁籤與開發進度(看板、Issue 詳情、待決定)共用。
-// 讀的是 AI 自動化同一個 agents view(同一份快取、同樣聽 orgs 主題),回覆 / 取消後 agent_task_* 會通知 agents 主題,各處一起更新。
+// 讀的是 AI 自動化同一個 agentsQuery(同一份快取、同樣聽 orgs 主題),回覆 / 取消後 agent_task_* 會通知 agents 主題,各處一起更新。
 import { useMemo } from "react";
-import { useView } from "../../api";
-import { arr, canManageAgents, type Agent, type AgentsView, type AgentTask } from "../../models";
+import { useQuery } from "../../api";
+import { agentsQuery } from "../../server/agents";
+import { issuesQuery } from "../../server/issues";
+import { arr, canManageAgents, type Agent, type AgentTask } from "../../models";
 import { findIssue, type Issue } from "../development/issueModel";
 import { useIsIssueRef } from "../development/issueApi";
 import { needsHelpByIssue, needsHelpTasks } from "./needsHelpModel";
@@ -18,8 +20,8 @@ export type NeedsHelpData = {
 };
 
 export function useNeedsHelp(): NeedsHelpData {
-  const [v] = useView<AgentsView>("agents", ["orgs"]);
-  const [iv] = useView<Issue[]>("issues");
+  const { data: v } = useQuery(agentsQuery, { topics: ["orgs"] });
+  const { data: iv } = useQuery(issuesQuery);
   const isIssueRef = useIsIssueRef();
   const issues = arr<Issue>(iv);
   return useMemo(() => {

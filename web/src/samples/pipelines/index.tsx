@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Pill } from "../../components/Pill";
 import { now, t } from "../../lib/format";
-import { useList } from "../../lib/hooks";
+import { useList } from "../sampleStubs";
 import type { Deployment, PipelineRun } from "../../models";
 import { PipeDeploymentsTab } from "./PipeDeploymentsTab";
 import { PipeEnvironmentsTab } from "./PipeEnvironmentsTab";

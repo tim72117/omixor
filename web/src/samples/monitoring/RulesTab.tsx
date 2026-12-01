@@ -1,6 +1,7 @@
 // 規則分頁:告警規則表(名稱、運算式、嚴重度、通知管道、自動修復、啟用開關)(Swift 的 MonRulesTab)
 import { useEffect, useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useRun } from "../../api";
+import { action, useView } from "../sampleStubs";
 import { cardClass } from "../../components/Card";
 import { Chip } from "../../components/Chip";
 import { EmptyState } from "../../components/EmptyState";

@@ -1,6 +1,6 @@
 // 總覽:一眼看完服務狀態、需要處理的事、交付進度與最近動態。對應 Swift 版 Features/Overview/。
 import { useState, type CSSProperties } from "react";
-import { action, tool, useView } from "../../api";
+import { action, useView, tool, useOmixor, useList } from "../sampleStubs";
 import { ActorAvatar } from "../../components/Avatar";
 import { AIBadge, EnvBadge, RunStatusBadge } from "../../components/Badge";
 import { Card, cardClass, CardHeader, cardTitleClass } from "../../components/Card";
@@ -18,9 +18,9 @@ import { ViewLoading } from "../../components/ViewState";
 import { useAct } from "../../components/Toast";
 import { isAI } from "../../lib/actor";
 import { color } from "../../lib/color";
-import { OmixorProvider, useOmixor } from "../../lib/directory";
+import { OmixorProvider } from "../../lib/directory";
 import { dur, isToday, monthDayTime, now, pct, t, relative } from "../../lib/format";
-import { useList, useWidth } from "../../lib/hooks";
+import { useWidth } from "../../lib/hooks";
 import {
   ENV, HEALTH, HEALTH_ORDER, healthRank, INCIDENT_STATUS, RISK, RUN, SEVERITY, TIME_RANGE, WORK_STATUS,
   type ActivityItem, type Alert, type ApprovalRequest, type AutomationRun, type Deployment, type EnvKey, type Incident,

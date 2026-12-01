@@ -9,3 +9,6 @@ export function loadedCabinet(c: (Partial<CabinetView> & { project?: string }) |
   if (!c || !Array.isArray(c.layout) || typeof c.layoutVersion !== "number" || (c.project ?? "") !== project) return undefined;
   return { layout: c.layout, layoutVersion: c.layoutVersion, docs: Array.isArray(c.docs) ? c.docs : [] };
 }
+
+/** 「怎麼改結構」的提示:存結構要組織管理員(核心判斷),其他人看不到「編輯結構」按鈕 */
+export const layoutHint = (canEdit: boolean) => (canEdit ? "左下「編輯結構」可調整" : "結構由組織管理員調整");

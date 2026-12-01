@@ -1,7 +1,7 @@
 // 右側的 AI 維運助理:依目前頁面給出狀況摘要、建議問題、對話與可直接執行的動作
 // (Swift 的 AssistantPanel、AssistChat;回答由後端的 assistant_briefing / assistant_ask 產生)
 import { useEffect, useRef, useState } from "react";
-import { action, tool, useVersion, useView } from "../../api";
+import { action, useView, tool, useVersion } from "../sampleStubs";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { cardClass } from "../../components/Card";
 import { ErrorText } from "../../components/ErrorText";

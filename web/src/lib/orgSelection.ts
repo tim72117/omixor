@@ -1,4 +1,4 @@
-// 每個人各自的目前組織:選擇存在瀏覽器(依使用者分開),server/adapter.ts 用它組 /api/orgs/{org}/…;伺服器不記。
+// 每個人各自的目前組織:選擇存在瀏覽器(依使用者分開),server/client.ts 用它組 /api/orgs/{org}/…;伺服器不記。
 // 分頁各自拿著載入時的值,切換的那個分頁重新載入。
 
 const key = (user: string) => `omixor.org.${user}`;

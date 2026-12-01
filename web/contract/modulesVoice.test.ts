@@ -1,12 +1,13 @@
-// plugin voice(src/modules/voice):view / action → 核心 REST 的轉換、發佈一定要帶 confirm、憑證種類(通用憑證卡片的 method 與標籤)、
-// 純函式(試聽網址、diff、確認框說明)、plugin 移除時分頁與動作都消失(CI/CD 頁其他分頁照舊)
+// plugin voice(src/modules/voice):api.ts → 核心 REST、發佈一定要帶 confirm、憑證種類(通用憑證卡片的 method 與標籤)、
+// 純函式(試聽網址、diff、確認框說明)、plugin 移除時分頁與憑證種類都消失(CI/CD 頁其他分頁照舊)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { make, statusOf } from "./serverHarness.ts";
 import voice from "../src/modules/voice/index.ts";
 import { canCancel, canDiscard, canPublish, canRetry, diffLines, isActive, jobTitle, playableAudio, publishMessage, shortPath } from "../src/modules/voice/model.ts";
-import { pluginCredentialKind, pluginMounted, pluginTabs, pluginViews, pluginWrites, setPlugins, tabId } from "../src/modules/registry.ts";
-import { credentialBody, credentialInputLabel, credentialLabel } from "../src/server/credentials.ts";
+import { pluginCredentialKind, pluginMounted, pluginTabs, setPlugins, tabId } from "../src/modules/registry.ts";
+import { cancelVoiceJob, discardVoiceJob, publishVoiceJob, retryVoiceJob, saveVoiceSettings, submitVoiceJob, voiceJob, voiceJobs, voiceView } from "../src/modules/voice/api.ts";
+import { credentialBody, credentialInputLabel, credentialLabel, setCredential } from "../src/server/credentials.ts";
 import { pipelinesTabs } from "../src/sections/pipelines/tabs.ts";
 import { backendHas, setCapabilities } from "../src/server/scope.ts";
 
@@ -14,46 +15,42 @@ const V = "/api/orgs/b/integrations/voice";
 const CRED = "/api/orgs/b/integrations/credentials";
 const ID = "5b1c1f0e-0000-4000-8000-000000000001";
 
-test("view voice:設定(isProduction 預設 true)、憑證狀態、canEdit;憑證設好且有網址才算 configured;讀不到設定不丟錯", async () => {
-  setPlugins([voice]);
-  const ok = make("b", { [V + "/settings"]: { baseUrl: "https://site.example.com", bucket: "shuttle-voice", isProduction: false, saved: true }, [CRED]: [{ kind: "voice", configured: true, account: "site.example.com", method: "bearer" }] });
-  const v = (await ok.adapter.get("/api/view/voice")) as any;
+test("設定與狀態:isProduction 預設 true、憑證狀態、canEdit;憑證設好且有網址才算 configured;讀不到設定不丟錯", async () => {
+  make("b", { [V + "/settings"]: { baseUrl: "https://site.example.com", bucket: "shuttle-voice", isProduction: false, saved: true }, [CRED]: [{ kind: "voice", configured: true, account: "site.example.com", method: "bearer" }] });
+  const v = await voiceView();
   assert.deepEqual([v.settings, v.credential.account, v.canEdit, v.configured, v.error], [{ baseUrl: "https://site.example.com", bucket: "shuttle-voice", isProduction: false }, "site.example.com", true, true, null]);
-  const noCred = make("a", { "/api/orgs/a/integrations/voice/settings": { baseUrl: "https://site.example.com" }, "/api/orgs/a/integrations/credentials": [{ kind: "github", configured: true }] });
-  const n = (await noCred.adapter.get("/api/view/voice")) as any;
+  make("a", { "/api/orgs/a/integrations/voice/settings": { baseUrl: "https://site.example.com" }, "/api/orgs/a/integrations/credentials": [{ kind: "github", configured: true }] });
+  const n = await voiceView();
   assert.deepEqual([n.configured, n.canEdit, n.credential, n.settings.isProduction], [false, false, { kind: "voice", configured: false }, true]);
-  const bad = make("b", { [V + "/settings"]: new Error("boom") });
-  const e = (await bad.adapter.get("/api/view/voice")) as any;
-  assert.deepEqual([e.settings, e.configured, /boom/.test(e.error)], [{ baseUrl: "", bucket: "", isProduction: true }, false, true]);
-  setPlugins([]);
+  make("b", { [V + "/settings"]: new Error("boom") });
+  const e = await voiceView();
+  assert.deepEqual([e.settings, e.configured, /boom/.test(e.error!)], [{ baseUrl: "", bucket: "", isProduction: true }, false, true]);
 });
 
-test("view voice_jobs:清單原樣(不是陣列就是空清單);讀不到丟錯讓畫面顯示原因", async () => {
-  setPlugins([voice]);
+test("工作清單:原樣(不是陣列就是空清單);讀不到丟錯讓畫面顯示原因", async () => {
   const jobs = [{ id: ID, state: "review", files: [] }];
-  assert.deepEqual(await make("b", { [V + "/jobs"]: jobs }).adapter.get("/api/view/voice_jobs"), jobs);
-  assert.deepEqual(await make("b", { [V + "/jobs"]: { not: "a list" } }).adapter.get("/api/view/voice_jobs"), []);
-  assert.equal(await statusOf(make("b", { [V + "/jobs"]: Object.assign(new Error("denied"), { status: 403 }) }).adapter.get("/api/view/voice_jobs")), 403);
-  setPlugins([]);
+  make("b", { [V + "/jobs"]: jobs });
+  assert.deepEqual(await voiceJobs(), jobs as any);
+  make("b", { [V + "/jobs"]: { not: "a list" } });
+  assert.deepEqual(await voiceJobs(), []);
+  make("b", { [V + "/jobs"]: Object.assign(new Error("denied"), { status: 403 }) });
+  assert.equal(await statusOf(voiceJobs()), 403);
 });
 
-test("動作:voice_job / voice_jobs 是讀取;voice_settings、voice_submit、voice_cancel、voice_retry、voice_discard 是寫入、只送認得的欄位", async () => {
-  setPlugins([voice]);
-  const a = make("b", { [V + `/jobs/${ID}`]: { id: ID, files: [] }, [V + "/jobs?state=review"]: [{ id: ID }], [V + "/jobs"]: [] });
-  const one = await a.adapter.post("/api/action/voice_job", { id: ID, rev: "ignored" });
-  assert.deepEqual([one.write, one.data], [false, { id: ID, files: [] }]);
-  assert.deepEqual((await a.adapter.post("/api/action/voice_jobs", { state: "review", junk: 1 })).data, [{ id: ID }]);
-  assert.ok(a.calls.includes(`GET ${V}/jobs/${ID}`) && a.calls.includes(`GET ${V}/jobs?state=review`));
+test("詳情是讀取;設定、送出、取消、重試、移除是寫入、只送認得的欄位", async () => {
+  const a = make("b", { [V + `/jobs/${ID}`]: { id: ID, files: [] } });
+  assert.deepEqual(await voiceJob(ID), { id: ID, files: [] } as any);
+  assert.ok(a.calls.includes(`GET ${V}/jobs/${ID}`));
+  assert.equal(a.writes(), 0);
 
   const w = make("b");
-  const settings = await w.adapter.post("/api/action/voice_settings", { baseUrl: "https://s.example.com", bucket: "b1", isProduction: false, token: "LEAK", junk: 1 });
-  assert.equal(settings.write, true);
-  const submit = await w.adapter.post("/api/action/voice_submit", { kind: "collect", script: "web/src/content/live/a.voice.json", options: { limit: 3 }, token: "LEAK" });
-  assert.equal(submit.write, true);
-  const cancel = await w.adapter.post("/api/action/voice_cancel", { id: ID, confirm: true });
-  assert.equal(cancel.write, true);
-  for (const name of ["voice_retry", "voice_discard"]) assert.equal((await w.adapter.post("/api/action/" + name, { id: ID, junk: 1 })).write, true, name);
-  assert.deepEqual(w.calls.filter((c) => c.startsWith("POST")), [
+  await saveVoiceSettings({ baseUrl: "https://s.example.com", bucket: "b1", isProduction: false, token: "LEAK", junk: 1 } as any);
+  await submitVoiceJob({ kind: "collect", script: "web/src/content/live/a.voice.json", options: { limit: 3 }, token: "LEAK" } as any);
+  await cancelVoiceJob(ID);
+  await retryVoiceJob(ID);
+  await discardVoiceJob(ID);
+  assert.equal(w.writes(), 5);
+  assert.deepEqual(w.posts(), [
     `POST ${V}/settings {"baseUrl":"https://s.example.com","bucket":"b1","isProduction":false}`,
     `POST ${V}/jobs {"kind":"collect","script":"web/src/content/live/a.voice.json","options":{"limit":3}}`,
     `POST ${V}/jobs/${ID}/cancel {}`,
@@ -61,34 +58,28 @@ test("動作:voice_job / voice_jobs 是讀取;voice_settings、voice_submit、vo
     `POST ${V}/jobs/${ID}/discard {}`,
   ]);
   assert.ok(!w.calls.join("\n").includes("LEAK"));
-  assert.deepEqual(pluginWrites().sort(), ["voice_cancel", "voice_discard", "voice_publish", "voice_retry", "voice_settings", "voice_submit"]);
-  setPlugins([]);
 });
 
-test("發佈:畫面的確認框帶 confirm: true 才送 true,其他一律 false(核心回 400);id 進網址前編碼;沒有任何 agent 路由", async () => {
-  setPlugins([voice]);
+test("發佈:畫面的確認框帶 true 才送 true,其他一律 false(核心回 400);id 進網址前編碼;沒有任何 agent 路由", async () => {
   const a = make("b");
-  const sent = async (args: Record<string, unknown>) => {
+  const sent = async (id: string, confirm: unknown) => {
     a.calls.length = 0;
-    const r = await a.adapter.post("/api/action/voice_publish", args);
-    assert.equal(r.write, true);
-    return a.calls.filter((c) => c.startsWith("POST"));
+    await publishVoiceJob(id, confirm as boolean);
+    return a.posts();
   };
-  assert.deepEqual(await sent({ id: ID, confirm: true }), [`POST ${V}/jobs/${ID}/publish {"confirm":true}`]);
-  for (const args of [{ id: ID }, { id: ID, confirm: false }, { id: ID, confirm: "true" }, { id: ID, confirm: 1 }]) {
-    assert.deepEqual(await sent(args), [`POST ${V}/jobs/${ID}/publish {"confirm":false}`], JSON.stringify(args));
-  }
-  assert.deepEqual(await sent({ id: "a/b?x", confirm: true }), [`POST ${V}/jobs/a%2Fb%3Fx/publish {"confirm":true}`]);
-  // 畫面碰不到代理路由:所有動作送出的路徑都不含 /agent/
+  assert.deepEqual(await sent(ID, true), [`POST ${V}/jobs/${ID}/publish {"confirm":true}`]);
+  for (const confirm of [undefined, false, "true", 1]) assert.deepEqual(await sent(ID, confirm), [`POST ${V}/jobs/${ID}/publish {"confirm":false}`], String(confirm));
+  assert.deepEqual(await sent("a/b?x", true), [`POST ${V}/jobs/a%2Fb%3Fx/publish {"confirm":true}`]);
+  assert.equal(a.writes(), 6);
+  // 畫面碰不到代理路由:送出的路徑都不含 /agent/
   assert.ok(!a.calls.some((c) => c.includes("/agent/")));
-  setPlugins([]);
 });
 
-test("憑證:通用的 org_credential_set 對 voice 送 bearer 與 token;標籤與輸入說明來自 plugin;只回狀態", async () => {
+test("憑證:通用的寫入對 voice 送 bearer 與 token;標籤與輸入說明來自 plugin;只回狀態", async () => {
   setPlugins([voice]);
   const a = make("b", { [CRED + "/voice"]: { kind: "voice", method: "bearer", configured: true, account: "site.example.com", token: "LEAK" } });
-  const r = await a.adapter.post("/api/action/org_credential_set", { kind: "voice", token: "  adm_x  ", serviceAccountJson: "ignored" });
-  assert.deepEqual([r.write, r.data], [true, { kind: "voice", method: "bearer", configured: true, account: "site.example.com" }]);
+  const r = await setCredential("voice", { token: "  adm_x  ", serviceAccountJson: "ignored" });
+  assert.deepEqual([a.writes(), r], [1, { kind: "voice", method: "bearer", configured: true, account: "site.example.com" }]);
   assert.ok(a.calls.includes(`POST ${CRED}/voice {"method":"bearer","token":"adm_x"}`));
   assert.ok(!JSON.stringify(r).includes("LEAK"));
   assert.deepEqual(credentialBody("voice", { token: "t" }), { method: "bearer", token: "t" });
@@ -97,20 +88,15 @@ test("憑證:通用的 org_credential_set 對 voice 送 bearer 與 token;標籤�
   setPlugins([]);
 });
 
-test("plugin 移除:分頁、view、action、憑證種類都沒有(view 與 action 404、憑證種類 400),CI/CD 頁沒有分頁", async () => {
+test("plugin 移除:分頁、憑證種類都沒有(憑證種類 400),CI/CD 頁沒有分頁", async () => {
   setPlugins([]);
   assert.deepEqual(pluginTabs("pipelines"), []);
   assert.deepEqual(pipelinesTabs(), []);
-  assert.ok(!("voice" in pluginViews()) && !("voice_jobs" in pluginViews()));
   const a = make("b");
-  assert.equal(await statusOf(a.adapter.get("/api/view/voice")), 404);
-  for (const name of ["voice_job", "voice_settings", "voice_submit", "voice_cancel", "voice_retry", "voice_discard", "voice_publish"]) assert.equal(await statusOf(a.adapter.post("/api/action/" + name, { id: ID })), 404, name);
-  assert.equal(await statusOf(a.adapter.post("/api/action/org_credential_set", { kind: "voice", token: "t" })), 400);
+  assert.equal(await statusOf(setCredential("voice", { token: "t" })), 400);
   assert.equal(pluginCredentialKind("voice"), undefined);
   assert.equal(credentialLabel("voice"), "voice");
-  assert.ok(!a.calls.some((c) => c.includes("voice")), "不該送出任何請求");
-  // 側邊欄徽章讀的 voice_jobs 沒有 plugin 時也是 404(App 的徽章用 useView 的錯誤狀態處理,不會壞)
-  assert.equal(await statusOf(a.adapter.get("/api/view/voice_jobs")), 404);
+  assert.equal(a.calls.length, 0, "不該送出任何請求");
 });
 
 test("plugin 在:CI/CD 頁多一個分頁 voice(有圖示);後端模組沒掛上或能力清單沒有就不算", () => {

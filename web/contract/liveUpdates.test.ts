@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLiveUpdates, type EventSourceLike } from "../src/lib/liveUpdates.ts";
+import { activityPage } from "../src/server/activity.ts";
 import { make } from "./serverHarness.ts";
 
 function setup() {
@@ -92,10 +93,9 @@ test("連續斷線時 healthy 是 false", () => {
   assert.equal(e.live.healthy(), false);
 });
 
-test("activity_history → GET /activity", async () => {
-  const { adapter, calls } = make("b", { "/api/orgs/b/activity?before=9&limit=50": { items: [{ id: 8 }], next: 8 } });
-  const r = await adapter.post("/api/action/activity_history", { before: 9, limit: 50 });
-  assert.deepEqual(r.data, { items: [{ id: 8 }], next: 8 });
-  assert.equal(r.write, false);
+test("activityPage → GET /activity,不是寫入", async () => {
+  const { calls, writes } = make("b", { "/api/orgs/b/activity?before=9&limit=50": { items: [{ id: 8 }], next: 8 } });
+  assert.deepEqual(await activityPage({ before: 9, limit: 50 }) as any, { items: [{ id: 8 }], next: 8 });
+  assert.equal(writes(), 0);
   assert.ok(calls.includes("GET /api/orgs/b/activity?before=9&limit=50"));
 });

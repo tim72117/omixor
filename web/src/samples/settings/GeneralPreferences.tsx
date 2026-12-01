@@ -1,6 +1,6 @@
 // 設定 › 一般裡只存在這個瀏覽器(localStorage)、沒有程式讀取的選項,以及只影響範例畫面的預設環境與時間範圍。
 // 原本在 sections/settings/SettingsView.tsx 的 General。復原方式見 ../README.md。
-import { action, useView } from "../../api";
+import { action, useView } from "../sampleStubs";
 import { Switch } from "../../components/Switch";
 import { useFeatures } from "../../features";
 import { useStored } from "../../lib/hooks";

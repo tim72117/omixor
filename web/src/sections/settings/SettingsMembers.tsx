@@ -1,33 +1,28 @@
 // 設定 › 組織成員:接 omixor 核心的成員(角色 admin / member)
 import { useState } from "react";
-import { action, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { membersQuery, removeMember, saveMember, type Member } from "../../server/members";
 import { Icon } from "../../components/Icon";
 import { iconButtonClass } from "../../components/IconButton";
 import { Pill } from "../../components/Pill";
 import { Row, Section } from "./form";
 import css from "./settings.module.css";
 
-type Member = { org: string; userId: string; email: string; name: string; role: string; addedAt: string };
-type MembersView = { org: string; canEdit: boolean; members: Member[]; error?: string };
 const ROLES = [{ id: "admin", label: "管理員" }, { id: "member", label: "成員" }];
 
 export function SettingsMembers() {
-  const [v, , reload] = useView<MembersView>("members", ["members", "orgs"]);
+  const { data: v, reload } = useQuery(membersQuery, { topics: ["orgs"] });
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const run = async (f: () => Promise<unknown>) => {
-    setBusy(true); setErr("");
-    try { await f(); reload(); } catch (e: any) { setErr(String(e?.message ?? e)); } finally { setBusy(false); }
-  };
+  const { busy, error: err, run } = useRun();
+  const apply = (f: () => Promise<unknown>) => run(async () => { await f(); reload(); });
   if (!v) return <Section header="組織成員"><Row><span className="muted">載入中…</span></Row></Section>;
   const members = v.members ?? [];
   const canEdit = v.canEdit;
-  const add = () => email.trim() && run(async () => { await action("member_save", { email: email.trim(), role }); setEmail(""); });
+  const add = () => email.trim() && apply(async () => { await saveMember(email.trim(), role); setEmail(""); });
   const remove = (m: Member) => {
     if (!window.confirm(`把 ${m.email} 從這個組織移除?`)) return;
-    run(() => action("member_remove", { email: m.email }));
+    apply(() => removeMember(m.email));
   };
   return (
     <Section header={`組織成員(${members.length})`}
@@ -43,7 +38,7 @@ export function SettingsMembers() {
           </div>
           {canEdit ? (
             <>
-              <select className={"select " + css.minW100} disabled={busy} value={m.role} onChange={(e) => run(() => action("member_save", { email: m.email, role: e.target.value }))}>
+              <select className={"select " + css.minW100} disabled={busy} value={m.role} onChange={(e) => apply(() => saveMember(m.email, e.target.value))}>
                 {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
               </select>
               <button className={iconButtonClass.normal} title="移除" disabled={busy} onClick={() => remove(m)}><Icon name="trash" size={14} /></button>

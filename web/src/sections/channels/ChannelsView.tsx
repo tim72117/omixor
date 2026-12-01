@@ -3,7 +3,8 @@
 // @ 角色只通知、不排任務:角色下次執行時在 agent_context 的 mentions 看得到。
 // 更新:每 5 秒,或後端通知 channels 有變動時,讀這個頻道的新訊息;打開頻道、收到新訊息時標已讀。
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { action, useView } from "../../api";
+import { useQuery } from "../../api";
+import { changeChannelMembers, channelMessages, channelsQuery, createChannel, markChannelRead, postMessage, updateChannel } from "../../server/channels";
 import { AgentAvatar } from "../../components/Avatar";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { EmptyState } from "../../components/EmptyState";
@@ -15,7 +16,7 @@ import { Modal } from "../../components/Modal";
 import { Pill } from "../../components/Pill";
 import { SearchField } from "../../components/SearchField";
 import { go } from "../../lib/nav";
-import type { Agent, Channel, ChannelMessage, ChannelPage, ChannelsView as ChannelsData } from "../../models";
+import type { Agent, Channel, ChannelMessage, ChannelsView as ChannelsData } from "../../models";
 import { relative } from "../../lib/format";
 import { useIssueLabel } from "../development/issueApi";
 import type { SectionProps } from "../index";
@@ -59,7 +60,7 @@ function Avatar({ w, size = 28 }: { w: Who; size?: number }) {
 }
 
 export default function ChannelsView({ focusId, clearFocus }: SectionProps) {
-  const [data, err] = useView<ChannelsData>("channels", ["orgs", "agents"]);
+  const { data, error: err } = useQuery(channelsQuery, { topics: ["orgs", "agents"] });
   const issueLabel = useIssueLabel();
   const channels = Array.isArray(data?.channels) ? data!.channels : [];
   const dir = useDirectoryOf(data);
@@ -145,7 +146,7 @@ function ChannelPane({ channel, me, dir }: { channel: Channel; me: string; dir: 
   const fetchNew = async () => {
     try {
       const since = lastId.current;
-      const p = await action<ChannelPage>("channel_messages", since ? { id: channel.id, since, limit: 200 } : { id: channel.id, limit: PAGE });
+      const p = await channelMessages(channel.id, since ? { since, limit: 200 } : { limit: PAGE });
       setError(undefined);
       if (!since) setHasOlder(p.hasMore);
       if (p.messages.length) {
@@ -163,7 +164,7 @@ function ChannelPane({ channel, me, dir }: { channel: Channel; me: string; dir: 
   const loadOlder = async () => {
     if (!messages.length) return;
     try {
-      const p = await action<ChannelPage>("channel_messages", { id: channel.id, before: messages[0].id, limit: PAGE });
+      const p = await channelMessages(channel.id, { before: messages[0].id, limit: PAGE });
       setHasOlder(p.hasMore);
       setMessages((old) => [...p.messages, ...old]);
     } catch (e: any) {
@@ -185,12 +186,12 @@ function ChannelPane({ channel, me, dir }: { channel: Channel; me: string; dir: 
     bottom.current?.scrollIntoView({ block: "end" });
     if (newest && isMember && readUpTo.current !== newest) {
       readUpTo.current = newest;
-      action("channel_read", { id: channel.id, upTo: newest }).catch(() => undefined);
+      markChannelRead(channel.id, newest).catch(() => undefined);
     }
   }, [newest, isMember, channel.id]);
 
   const send = async (text: string) => {
-    await action("channel_post", { id: channel.id, text });
+    await postMessage(channel.id, text);
     await fetchNew();
   };
 
@@ -342,14 +343,14 @@ function ChannelForm({ channel, dir, me, onDone }: { channel?: Channel; dir: Dir
     try {
       const want = [...members, ...extra.split(/[,,\s]+/).map((x) => x.trim()).filter(Boolean)];
       if (!channel) {
-        const c = await action<Channel>("channel_create", { name: name.trim(), topic: topic.trim(), members: want.filter((n) => n !== me) });
+        const c = await createChannel({ name: name.trim(), topic: topic.trim(), members: want.filter((n) => n !== me) });
         onDone(c.id);
         return;
       }
-      if (name.trim() !== channel.name || topic.trim() !== channel.topic) await action("channel_update", { id: channel.id, name: name.trim(), topic: topic.trim() });
+      if (name.trim() !== channel.name || topic.trim() !== channel.topic) await updateChannel(channel.id, { name: name.trim(), topic: topic.trim() });
       const add = want.filter((n) => !channel.members.includes(n));
       const remove = channel.members.filter((n) => !members.includes(n));
-      if (add.length || remove.length) await action("channel_members", { id: channel.id, add, remove });
+      if (add.length || remove.length) await changeChannelMembers(channel.id, { add, remove });
       onDone(channel.id);
     } catch (e: any) {
       setError(String(e?.message ?? e));

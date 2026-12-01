@@ -1,6 +1,7 @@
 // 待決定 / 需要協助的純邏輯(不碰 React、不碰網路,node 測試直接跑):篩選、排序、計數、選項整理、權限判斷、送出的參數、錯誤訊息。
 // 呼叫在 decisionApi.ts。資料形狀是 core/model/decision.go(型別在 models/domain.ts,這裡只用型別匯入)。
 import type { Decision, DecisionKind, DecisionOption, DecisionStatus } from "../../models/domain";
+import type { DecisionAnswer, NewDecision } from "../../server/decisions.ts";
 
 export type KindFilter = "all" | DecisionKind;
 export type StatusFilter = "all" | DecisionStatus;
@@ -22,7 +23,7 @@ export const STATUS_COLOR: Record<DecisionStatus, string> = { open: "orange", de
 
 // MARK: - 身分與權限(後端仍會再檢查,這裡只決定按鈕顯示 / 是否可按)
 
-/** 我是誰(handle 或 email,不分大小寫);管理員身分來自 members view 的 canEdit / orgAdmin(useIsOrgAdmin) */
+/** 我是誰(handle 或 email,不分大小寫);管理員身分來自成員清單的 canEdit(useIsOrgAdmin) */
 export type Viewer = { me?: string; isAdmin: boolean; isHuman: boolean };
 const norm = (s?: string) => s?.trim().toLowerCase() ?? "";
 type ActorLike = { handle?: string; email?: string; kind?: string } | undefined;
@@ -65,7 +66,7 @@ export function canToIssue(d: Pick<Decision, "sourceIssue" | "status">, v: Viewe
   return yes;
 }
 
-/** 後端是否提供撤回 / 重新開啟:account features 有宣告這兩個名稱(server/adapter.ts 加上)才開放,偵測不到就停用並說明 */
+/** 後端是否提供撤回 / 重新開啟:account features 有宣告這兩個名稱(server/account.ts 加上)才開放,偵測不到就停用並說明 */
 export const FEATURE_DECISION_WITHDRAW = "issue_decision_withdraw";
 export const FEATURE_DECISION_REOPEN = "issue_decision_reopen";
 export const supportsFeature = (features: readonly string[] | null | undefined, f: string) => !!features?.includes(f);
@@ -182,11 +183,11 @@ export function draftProblem(d: NewDraft): string {
 }
 
 /** issue_decision_add 的參數(help 不帶 options;來源 Issue 統一大寫) */
-export function buildAddArgs(d: NewDraft): Record<string, unknown> {
-  const args: Record<string, unknown> = { kind: d.kind, title: d.title.trim() };
+export function buildAddArgs(d: NewDraft): NewDecision {
+  const args: NewDecision = { kind: d.kind, title: d.title.trim() };
   if (d.body.trim()) args.body = d.body.trim();
   if (d.kind === "decision") args.options = normalizeOptions(d.options);
-  if (d.sourceIssue.trim()) args.source_issue = d.sourceIssue.trim().toUpperCase();
+  if (d.sourceIssue.trim()) args.sourceIssue = d.sourceIssue.trim().toUpperCase();
   return args;
 }
 
@@ -206,8 +207,8 @@ export function answerProblem(d: Pick<Decision, "kind" | "options">, a: AnswerIn
 }
 
 /** issue_decision_answer 的參數(evidence 只有 help 完成時帶) */
-export function buildAnswerArgs(d: Pick<Decision, "id" | "kind">, a: AnswerInput): Record<string, unknown> {
-  const args: Record<string, unknown> = { id: d.id, answer: a.choice };
+export function buildAnswerArgs(d: Pick<Decision, "id" | "kind">, a: AnswerInput): DecisionAnswer & { id: string } {
+  const args: DecisionAnswer & { id: string } = { id: d.id, answer: a.choice };
   if (a.note.trim()) args.note = a.note.trim();
   if (d.kind === "help" && a.choice === "done" && a.evidence.trim()) args.evidence = a.evidence.trim();
   return args;

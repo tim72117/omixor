@@ -1,9 +1,8 @@
 // AI 自動化 › 粉絲專頁(plugin facebook 的分頁,見 modules/facebook/index.ts):Facebook 粉絲專頁的貼文與成效、排程貼文、貼文草稿。
-// 資料:view facebook(設定、憑證狀態、我是不是組織管理員);動作 fb_pages / fb_posts / fb_insights / fb_scheduled / fb_drafts(讀)、
-// fb_draft_save / fb_draft_delete(任何成員)、fb_draft_publish / fb_draft_resolve / fb_scheduled_cancel(只有組織管理員,而且一定先跳確認框、送 confirm: true)、facebook_settings。
+// 讀寫在 ./api.ts。草稿任何成員都能存與刪;發佈、處理結果不明的發佈、取消排程只有組織管理員,而且一定先跳確認框、送 confirm: true。
 // 憑證是組織共用的各專頁 Page access token(JSON),走通用的憑證卡片,或用「使用 Meta 登入」取得(MetaLogin.tsx);只有組織管理員能在這個網頁發佈、排程與取消排程(API token 不行),AI(MCP)只能存草稿。
 import { useCallback, useEffect, useRef, useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
 import { Banner } from "../../components/Callout";
 import { Card } from "../../components/Card";
 import { useConfirm } from "../../components/Confirm";
@@ -16,17 +15,18 @@ import { useRouteParam } from "../../lib/nav";
 import { dateTime, hm, relative } from "../../lib/format";
 import { OrgCredentialRow } from "../../sections/settings/OrgCredential";
 import { Section } from "../../sections/settings/form";
+import { cancelScheduled, facebookQuery, fbInsights, fbPages, fbPosts, fbScheduled, saveFacebookSettings } from "./api";
 import { DraftsPanel } from "./DraftsPanel";
 import { MetaLogin } from "./MetaLogin";
 import {
   CONNECT_PARAM, freshNotice, metricLabel, metricStatusLabel, metricValue,
-  type FacebookView, type InsightsRes, type Metric, type PagesRes, type PostsRes,
+  type FacebookView, type Metric,
 } from "./model";
 import css from "./facebook.module.css";
 
-/** 讀一個 action(換參數就重讀);reload(true) = 手動重新整理(後端節流) */
-function useFb<T>(name: string, args: Record<string, unknown>, enabled = true) {
-  const key = JSON.stringify([name, args]);
+/** 讀 Facebook(換參數就重讀,不進共用快取);reload(true) = 手動重新整理(後端節流)。read 要是固定的函式(api.ts 的) */
+function useFb<A extends object, T>(read: (args: A & { refresh?: boolean }) => Promise<T>, args: A) {
+  const key = JSON.stringify(args);
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -35,20 +35,20 @@ function useFb<T>(name: string, args: Record<string, unknown>, enabled = true) {
     const n = ++seq.current;
     setLoading(true);
     try {
-      const r = await action<T>(name, { ...JSON.parse(key)[1], refresh });
+      const r = await read({ ...(JSON.parse(key) as A), refresh });
       if (n === seq.current) { setData(r); setError(undefined); }
     } catch (e: any) {
       if (n === seq.current) setError(String(e?.message ?? e));
     } finally {
       if (n === seq.current) setLoading(false);
     }
-  }, [key, name]);
-  useEffect(() => { if (!enabled) return; setData(undefined); void load(); }, [load, enabled]);
+  }, [key, read]);
+  useEffect(() => { setData(undefined); void load(); }, [load]);
   return { data, error, loading, reload: load };
 }
 
 export function FacebookTab() {
-  const [v, err] = useView<FacebookView>("facebook");
+  const { data: v, error: err } = useQuery(facebookQuery);
   if (err && !v) return <EmptyState title="讀不到粉絲專頁設定" icon="hand.thumbsup" message={err} />;
   if (!v) return <EmptyState title="讀取中…" icon="hand.thumbsup" />;
   if (!v.configured) return <div className="page-scroll"><div className="page-inner"><div className={"col " + css.wrap}><Setup v={v} /></div></div></div>;
@@ -63,7 +63,7 @@ function Setup({ v }: { v: FacebookView }) {
   const save = () => run(() => {
     const names = new Map(v.settings.pages.map((p) => [p.id, p.name]));
     const pages = ids.split(/[\s,]+/).filter(Boolean).map((id) => ({ id, name: names.get(id) ?? "" }));
-    return action("facebook_settings", { apiVersion: version.trim(), pages });
+    return saveFacebookSettings({ apiVersion: version.trim(), pages });
   });
   return (
     <div className="col gap16">
@@ -100,7 +100,7 @@ type SubTab = "posts" | "scheduled" | "drafts";
 const SUB_TABS: { value: SubTab; label: string }[] = [{ value: "drafts", label: "草稿" }, { value: "posts", label: "貼文" }, { value: "scheduled", label: "排程" }];
 
 function Main({ v }: { v: FacebookView }) {
-  const pages = useFb<PagesRes>("fb_pages", {});
+  const pages = useFb(fbPages, {});
   const [pageId, setPageId] = useState("");
   const [tab, setTab] = useState<SubTab>("drafts");
   // 從 Meta 登入回來、或有等著完成的登入:直接打開設定
@@ -161,8 +161,8 @@ function Kpi({ m }: { m: Metric }) {
 }
 
 function PostsPanel({ pageId }: { pageId: string }) {
-  const ins = useFb<InsightsRes>("fb_insights", { page: pageId, period: "day", days: 28 });
-  const posts = useFb<PostsRes>("fb_posts", { page: pageId, limit: 20 });
+  const ins = useFb(fbInsights, { page: pageId, period: "day", days: 28 });
+  const posts = useFb(fbPosts, { page: pageId, limit: 20 });
   const pi = ins.data?.pages[0];
   const pp = posts.data?.pages[0];
   const notice = freshNotice(pp) ?? freshNotice(pi);
@@ -203,14 +203,14 @@ function PostsPanel({ pageId }: { pageId: string }) {
 // MARK: 排程貼文
 
 function ScheduledPanel({ pageId, pageName, canPublish }: { pageId: string; pageName: string; canPublish: boolean }) {
-  const q = useFb<PostsRes>("fb_scheduled", { page: pageId });
+  const q = useFb(fbScheduled, { page: pageId });
   const [dlg, ask] = useConfirm();
   const { busy, error, run } = useRun();
   const pp = q.data?.pages[0];
   const cancel = (id: string, text: string) => ask({
     title: "取消這則排程貼文?",
     message: `「${text.slice(0, 60) || "(沒有文字)"}」會從 Facebook 刪除,不會發佈。對應的草稿會回到「草稿」狀態。`,
-    buttons: [{ label: "取消排程", danger: true, onClick: () => void run(async () => { await action("fb_scheduled_cancel", { id, page: pageId, confirm: true }); await q.reload(); }) }],
+    buttons: [{ label: "取消排程", danger: true, onClick: () => void run(async () => { await cancelScheduled(id, { page: pageId, confirm: true }); await q.reload(); }) }],
   });
   return (
     <Card title={`${pageName} 的排程貼文`} subtitle="Facebook 在排定的時間自行發佈" right={q.loading ? <Spinner size={12} /> : undefined}>

@@ -6,14 +6,15 @@ import { useRouteChoice, useRouteParam, type SetMode } from "../../lib/nav";
 import { Segmented } from "../../components/Segmented";
 import { SIcon } from "../../components/SIcon";
 import { OmixorProvider } from "../../lib/directory";
-import { useList } from "../../lib/hooks";
+import { useQuery } from "../../api";
+import { issuesQuery } from "../../server/issues";
 import type { SectionProps } from "..";
 import { DevCtx, type DevModel } from "./devShared";
 import { BUILTIN_IDS, DEV_TABS, devTabIds, pluginDevTabs } from "./tabs";
 import { DevBoardTab } from "./DevBoardTab";
-import { DevIssuesTab, type Issue } from "./DevIssuesTab";
+import { DevIssuesTab } from "./DevIssuesTab";
 import { findIssue, KEY_RE, UUID_RE } from "./issueModel";
-import { resolveIssueRef } from "./issueApi";
+import { resolveIssueRef } from "../../server/issues";
 import { ISSUE_FILTERS_DEFAULT, type IssueFilters } from "./issueFilters";
 import { DevDecisionsTab } from "./DevDecisionsTab";
 import { HELP_SECTION } from "./IssueHelp";
@@ -48,7 +49,8 @@ function Development({ focusId, clearFocus }: SectionProps) {
   const [issueFilters, setIssueFiltersState] = useState<IssueFilters>(ISSUE_FILTERS_DEFAULT);
   const [decisionFilters, setDecisionFiltersState] = useState<DecisionFilters>(DECISION_FILTERS_DEFAULT);
   const [selectedDecision, setSelectedDecision] = useState<string>();
-  const [issues, , issuesReady] = useList<Issue>("issues");
+  const all = useQuery(issuesQuery);
+  const issues = all.data ?? [], issuesReady = all.data !== undefined || all.error !== undefined;
 
   // 待決定分頁的數字:待處理的決定 + 需要處理的任務(任務那邊的判斷在 needsHelpModel)
   const pending = pendingCount(countByStatus(decisions.list ?? []).open, help.tasks.length);

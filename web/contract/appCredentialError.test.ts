@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { make } from "./serverHarness.ts";
 import { ApiError } from "../src/lib/http.ts";
-import { APP_ERRORS } from "../src/server/credentials.ts";
+import { APP_ERRORS, setCredential } from "../src/server/credentials.ts";
 
 const URL_ = "/api/orgs/b/integrations/credentials/github_app";
 
 test("應用程式憑證格式錯誤:換成中文說明,狀態碼保留", async () => {
   const err = new ApiError('the credential must be JSON like {"clientId":"…"} (x)', 400, { code: "oauthAppInvalid", reason: "githubApp" });
-  const got = await make("b", { [URL_]: err }).adapter.post("/api/action/org_credential_set", { kind: "github_app", serviceAccountJson: "{}" }).then(() => undefined, (e: any) => e);
+  make("b", { [URL_]: err });
+  const got = await setCredential("github_app", { serviceAccountJson: "{}" }).then(() => undefined, (e: any) => e);
   assert.deepEqual([got.message, got.status], [APP_ERRORS.githubApp, 400]);
   assert.ok(!got.message.includes("JSON"));
 });

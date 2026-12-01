@@ -2,7 +2,7 @@
 // 核准/要求修改/合併/關閉在 Swift 版只改本機的範例資料;這裡呼叫畫面動作 pull_request_set / pull_request_join_review。
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { useState } from "react";
-import { action } from "../../api";
+import { action, useOmixor, useList } from "../sampleStubs";
 import { ActorLabel, AvatarStack } from "../../components/Avatar";
 import { AIBadge } from "../../components/Badge";
 import { useConfirm } from "../../components/Confirm";
@@ -14,9 +14,8 @@ import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { copyText } from "../../lib/clipboard";
 import { color } from "../../lib/color";
-import { useOmixor } from "../../lib/directory";
 import { monthDayTime, t, relative } from "../../lib/format";
-import { useList, useWidth } from "../../lib/hooks";
+import { useWidth } from "../../lib/hooks";
 import {
   PR, PR_ORDER, RISK, RUN, WORK_STATUS, WORK_TYPE, type PipelineRun, type PullRequest, type PRStatusKey, type WorkItem,
 } from "../../models";

@@ -1,8 +1,8 @@
 // 伺服器與服務 › GCP(plugin gcp 的分頁,見 modules/gcp/index.ts):真實的 Cloud Run 服務、Job、錯誤日誌與指標。只讀。Swift 的 InfraGCPTab.swift。
-// 資料:view gcp;動作:gcp_* 與 connection_*(見 omixor 文件櫃 DOC-32《console/docs/PORTING.md》)。
+// 讀寫在 ./api.ts。
 import { useEffect, useState } from "react";
 import { Bar as RBar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
 import { Banner } from "../../components/Callout";
 import { Card, cardTitleClass } from "../../components/Card";
 import { axisStyle } from "../../components/charts/theme";
@@ -15,11 +15,12 @@ import { useAct } from "../../components/Toast";
 import { color } from "../../lib/color";
 import { hhmm, monthDayTime, relative } from "../../lib/format";
 
-import type { Connection, ConnState } from "../../sections/development/DevGitHubTab";
-import type { OrgCredential } from "../../server/credentials";
+import {
+  gcpExecutions, gcpLogs, gcpMetrics, gcpQuery, gcpRevisions, refreshGcp, saveGcpSettings,
+  type GCPExecution, type GCPJob, type GCPLogEntry, type GCPMetrics, type GCPRevision, type GCPService, type GCPSettings, type GCPView,
+} from "./api";
 import { OrgCredentialRow } from "../../sections/settings/OrgCredential";
 import { OrgLogin } from "../../sections/settings/OrgLogin";
-import type { ConnectView } from "../../server/connect";
 import { useRouteParam } from "../../lib/nav";
 import { Section } from "../../sections/settings/form";
 import css from "./gcp.module.css";
@@ -27,21 +28,6 @@ import css from "./gcp.module.css";
 import ix from "../../sections/infrastructure/infrastructure.module.css";
 import { StatusDot } from "../../components/StatusDot";
 import { layoutClass } from "../../components/Layout";
-
-type GCPSettings = { project: string; region: string; services: string[]; jobs: string[]; connection: string };
-type GCPService = { id: string; url: string; ready: boolean; state: string; message: string; latestReady: string; latestCreated: string; image: string; maxInstances: number; updatedAt?: string | null; lastModifier: string; traffic: { revision: string; percent: number; tag: string }[] };
-type GCPRevision = { id: string; createdAt?: string | null; image: string; ready: boolean; message: string };
-type GCPExecution = { id: string; createdAt?: string | null; startedAt?: string | null; completedAt?: string | null; succeeded: number; failed: number; running: number; cancelled: number; tasks: number; message: string };
-type GCPJob = { id: string; latest?: GCPExecution | null; executions: GCPExecution[] };
-type GCPLogEntry = { id: string; timestamp?: string | null; severity: string; text: string; resource: string; revision: string; httpStatus?: number | null; method: string; requestUrl: string; latency: string };
-type GCPPoint = { time: string; series: string; value: number };
-type GCPMetrics = { hours: number; requests: GCPPoint[]; latencyP95: GCPPoint[]; instances: GCPPoint[] };
-type GCPView = {
-  settings: GCPSettings; snapshot: { services: GCPService[]; jobs: GCPJob[]; fetchedAt?: string | null; busy: boolean; error?: string | null };
-  connection: Connection | null; loggedIn: boolean; configured: boolean; state: ConnState | null;
-  /** 組織的憑證狀態、我能不能改組織設定、用哪種憑證(adc = 伺服器的身分) */
-  orgCredential?: OrgCredential; canEdit?: boolean; auth?: string;
-} & ConnectView;
 
 const rolloutPending = (s: GCPService) => !!s.latestCreated && s.latestCreated !== s.latestReady;
 const stateLabel = (s: GCPService) => (s.state === "CONDITION_RECONCILING" || s.state === "CONDITION_PENDING" ? "部署中" : !s.ready ? "異常" : rolloutPending(s) ? "新版本未就緒" : "正常");
@@ -81,12 +67,12 @@ const errMsg = (e: any) => String(e?.message ?? e);
 const splitList = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 export function InfraGCPTab() {
-  const [gcp, err] = useView<GCPView>("gcp", ["connections"]);
+  const { data: gcp, error: err } = useQuery(gcpQuery, { topics: ["connections"] });
   const ready = !!gcp?.loggedIn && !!gcp.configured;
   useEffect(() => {
-    if (ready && !gcp!.snapshot?.fetchedAt && !gcp!.snapshot?.busy) action("gcp_refresh").catch(() => undefined);
+    if (ready && !gcp!.snapshot?.fetchedAt) refreshGcp().catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, gcp?.state?.account]);
+  }, [ready, gcp?.account]);
   if (err && !gcp) return <EmptyState title="讀不到 GCP 資料" icon="cloud" message={err} />;
   if (!gcp) return <EmptyState title="讀取中…" icon="cloud" />;
   if (!ready) return <div className="page-scroll"><div className={css.setupWrap}><GCPOrgSetup gcp={gcp} /></div></div>;
@@ -110,7 +96,7 @@ function GCPMain({ gcp }: { gcp: GCPView }) {
   const [selection, setSelection] = useState<string>();
   const [editing, setEditing] = useState(false);
   const { run, toastEl } = useAct();
-  const snap = gcp.snapshot ?? { services: [], jobs: [], busy: false };
+  const snap = gcp.snapshot;
   const st = gcp.settings;
   useEffect(() => { if (!selection && snap.services?.[0]) setSelection("svc:" + snap.services[0].id); }, [snap.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const scope = `${st.project}/${st.region}`;
@@ -122,7 +108,7 @@ function GCPMain({ gcp }: { gcp: GCPView }) {
     <div className={layoutClass.page}>
       <div className={"row " + css.topBar}>
         <SIcon name="person.crop.circle.badge.checkmark" color="green" />
-        <span>{gcp.state?.account ?? "已登入"}</span>
+        <span>{gcp.account ?? "已登入"}</span>
         <span className={css.vsep} />
         <span className="row gap4"><SIcon name="cloud" size={12} />{st.project}</span>
         <span className="caption mono muted">{st.region}</span>
@@ -130,8 +116,7 @@ function GCPMain({ gcp }: { gcp: GCPView }) {
         <button className="btn link" onClick={() => openURL(consoleURL(st))}>Console</button>
         <span className="grow" />
         {snap.fetchedAt && <span className="caption muted">更新於 {relative(snap.fetchedAt)}</span>}
-        {snap.busy && <SIcon name="arrow.triangle.2.circlepath" spin className="muted" />}
-        <button className="btn" title="重新整理" disabled={snap.busy} onClick={() => run(() => action("gcp_refresh"))}><SIcon name="arrow.clockwise" /></button>
+        <button className="btn" title="重新整理" onClick={() => run(refreshGcp)}><SIcon name="arrow.clockwise" /></button>
       </div>
       {snap.error && <Banner>{snap.error}</Banner>}
       {needsCredential && <div className={css.setupWrap}><GCPCredential gcp={gcp} /></div>}
@@ -162,7 +147,7 @@ function GCPMain({ gcp }: { gcp: GCPView }) {
       </div>
       <Modal open={editing} onClose={() => setEditing(false)} width={520}>
         <div className="h3">GCP 設定</div>
-        <SettingsForm st={st} onSaved={() => { setEditing(false); action("gcp_refresh").catch(() => undefined); }} onCancel={() => setEditing(false)} />
+        <SettingsForm st={st} onSaved={() => { setEditing(false); refreshGcp().catch(() => undefined); }} onCancel={() => setEditing(false)} />
         <GCPCredential gcp={gcp} note={gcp.auth === "adc" ? "使用伺服器的 Cloud Run 執行身分,不需要組織憑證" : undefined} />
       </Modal>
       {toastEl}
@@ -189,7 +174,7 @@ function SettingsForm({ st, onSaved, onCancel }: { st: GCPSettings; onSaved: () 
       <div className={"row gap8 " + ix.end}>
         {onCancel && <button className="btn" onClick={onCancel}>取消</button>}
         <button className={"btn" + (onCancel ? " primary" : "")} disabled={busy || !project.trim()} onClick={async () => {
-          const r = await run(() => action("gcp_settings", { project: project.trim(), region: region.trim(), services: splitList(services), jobs: splitList(jobs) }));
+          const r = await run(() => saveGcpSettings({ project: project.trim(), region: region.trim(), services: splitList(services), jobs: splitList(jobs) }));
           if (r !== undefined) onSaved();
         }}>儲存</button>
       </div>
@@ -211,13 +196,13 @@ function ServiceDetail({ s, st }: { s: GCPService; st: GCPSettings }) {
   const [lErr, setLErr] = useState<string>();
   useEffect(() => {
     setMetrics(undefined); setMErr(undefined);
-    action<GCPMetrics>("gcp_metrics", { service: s.id, hours }).then(setMetrics).catch((e) => setMErr("讀不到指標:" + errMsg(e)));
+    gcpMetrics(s.id, hours).then(setMetrics).catch((e) => setMErr("讀不到指標:" + errMsg(e)));
   }, [s.id, hours]);
   useEffect(() => {
     setLogs(undefined); setLErr(undefined);
-    action<GCPLogEntry[]>("gcp_logs", { service: s.id, severity, hours, limit: 100 }).then((l) => setLogs(Array.isArray(l) ? l : [])).catch((e) => setLErr("讀不到日誌:" + errMsg(e)));
+    gcpLogs({ service: s.id, severity, hours, limit: 100 }).then((l) => setLogs(Array.isArray(l) ? l : [])).catch((e) => setLErr("讀不到日誌:" + errMsg(e)));
   }, [s.id, severity, hours]);
-  useEffect(() => { action<GCPRevision[]>("gcp_revisions", { service: s.id }).then((r) => setRevisions(Array.isArray(r) ? r : [])).catch(() => setRevisions([])); }, [s.id]);
+  useEffect(() => { gcpRevisions(s.id).then((r) => setRevisions(Array.isArray(r) ? r : [])).catch(() => setRevisions([])); }, [s.id]);
 
   const total = (k: string) => (metrics?.requests ?? []).filter((p) => p.series === k).reduce((a, p) => a + p.value, 0);
   const totalReq = Math.trunc((metrics?.requests ?? []).reduce((a, p) => a + p.value, 0));
@@ -346,10 +331,10 @@ function JobDetail({ j, st }: { j: GCPJob; st: GCPSettings }) {
   const [severity, setSeverity] = useState("ERROR");
   const [logs, setLogs] = useState<GCPLogEntry[]>();
   const [lErr, setLErr] = useState<string>();
-  useEffect(() => { action<GCPExecution[]>("gcp_executions", { job: j.id }).then((x) => setExecutions(Array.isArray(x) ? x : [])).catch((e) => setEErr("讀不到執行:" + errMsg(e))); }, [j.id]);
+  useEffect(() => { gcpExecutions(j.id).then((x) => setExecutions(Array.isArray(x) ? x : [])).catch((e) => setEErr("讀不到執行:" + errMsg(e))); }, [j.id]);
   useEffect(() => {
     setLogs(undefined); setLErr(undefined);
-    action<GCPLogEntry[]>("gcp_logs", { job: j.id, severity, hours: 168, limit: 100 }).then((l) => setLogs(Array.isArray(l) ? l : [])).catch((e) => setLErr("讀不到日誌:" + errMsg(e)));
+    gcpLogs({ job: j.id, severity, hours: 168, limit: 100 }).then((l) => setLogs(Array.isArray(l) ? l : [])).catch((e) => setLErr("讀不到日誌:" + errMsg(e)));
   }, [j.id, severity]);
   return (
     <div className={"col " + css.detail}>

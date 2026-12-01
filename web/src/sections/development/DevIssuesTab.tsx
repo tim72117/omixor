@@ -1,7 +1,9 @@
 // 開發 › Issue:存在本機的真實 Issue(人或 AI 透過 MCP 建立)。Swift 的 DevIssuesTab.swift。
-// 建立、修改、留言、關閉走 MCP 工具(issue_create / issue_update),刪除是畫面專用的 issue_delete。
+// 讀寫都走 server/issues.ts。
 import { useEffect, useRef, useState } from "react";
-import { action, useActionQuery, useDebounced } from "../../api";
+import { useDebounced, useQuery } from "../../api";
+import { deleteIssue, issueSearchQuery, issuesQuery, resolveIssueRef, type IssueChange, type IssueCounts } from "../../server/issues";
+import { createChannel } from "../../server/channels";
 import { useConfirm } from "../../components/Confirm";
 import { EmptyState } from "../../components/EmptyState";
 import { MarkdownText } from "../../components/Markdown";
@@ -13,7 +15,6 @@ import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { useOmixor } from "../../lib/directory";
 import { monthDayTime, relative } from "../../lib/format";
-import { useList } from "../../lib/hooks";
 import { go } from "../../lib/nav";
 
 import { usedRepos, useDev } from "./devShared";
@@ -26,10 +27,10 @@ import { IssueDecisionSummary } from "./IssueDecisionSummary";
 import { IssueHelp, IssueHelpPill } from "./IssueHelp";
 import { IssueAcceptButton, IssueAcceptedPill } from "./IssueAccept";
 import { itemsCountText } from "./itemModel";
-import { resolveIssueRef, updateIssue, useIsConsoleAdmin, useProjects } from "./issueApi";
+import { updateIssue, useIsOrgAdmin, useProjects } from "./issueApi";
 import {
   findIssue, issueKey, PRIORITIES, PRIORITY, PROJECT_ALL, PROJECT_ORG, showPriorityPill,
-  type Counts, type Issue,
+  type Issue,
 } from "./issueModel";
 import { MdTextarea } from "../../components/MdTextarea";
 import ds from "./devShared.module.css";
@@ -43,12 +44,11 @@ export type { Issue, IssueComment } from "./issueModel";
 const isAIAuthor = (a: string) => a === "mcp" || a.startsWith("agent:");
 type Filter = "open" | "closed" | "all";
 
-/** issue_query 的回應(後端用核心的 model.QueryIssues 篩選、排序;counts、total 是全部 Issue 的) */
-type IssueQueryResult = { issues: Issue[]; total: number; counts: Record<"open" | "closed" | "all", number> };
-
 export function DevIssuesTab() {
   const dev = useDev();
-  const [issues, err, issuesReady] = useList<Issue>("issues"); // 全部(詳細資料、倉庫選單用);列表本身照 issue_query 的結果
+  const all = useQuery(issuesQuery); // 全部(詳細資料、倉庫選單用);列表本身照 searchIssues 的結果
+  const issues = all.data ?? [];
+  const err = all.error, issuesReady = all.data !== undefined || all.error !== undefined;
   // 篩選和看板共用(DevModel.issueFilters,切換分頁時保留)
   const f = dev.issueFilters, set = dev.setIssueFilters;
   const { query, label, priority, repo, project } = f; // repo:"" 全部、NO_REPO 未標記(比對規則在核心的 model.RepoMatch);project:"" 全部、"-" 只組織層級、PRJ-n
@@ -57,16 +57,16 @@ export function DevIssuesTab() {
   const [creating, setCreating] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const projects = useProjects();
-  const isAdmin = useIsConsoleAdmin(); // 垃圾桶:伺服器只給 web 管理員(internal/web/access.go)
+  const isAdmin = useIsOrgAdmin(); // 垃圾桶只給組織管理員(核心判斷)
   const moreItems = [
     ...(isAdmin ? [{ label: <><SIcon name="trash" />垃圾桶(已刪除的 Issue)</>, onClick: () => setTrashOpen(true) }] : []),
   ];
   const q = useDebounced(query, 250);
   // 篩選、搜尋、排序在後端(核心的 model.QueryIssues):未解決的在前 → 優先度 → 最近更新 → 編號
-  const [res, qErr] = useActionQuery<IssueQueryResult>("issue_query", { q, status: filter, label, priority, repo, project, sort: "status" }, ["issues"]);
+  const { data: res, error: qErr } = useQuery(issueSearchQuery({ q, status: filter, label, priority, repo, project, sort: "status" }), { topics: ["issues"] });
   // 列表、各狀態數量(counts)、總數(total)都以後端回傳的為準(已依 project 計算),畫面不再自己篩、自己算
   const list = res?.issues ?? [];
-  const counts: Counts = res?.counts ?? { all: 0, open: 0, closed: 0 };
+  const counts: IssueCounts = res?.counts ?? { all: 0, open: 0, closed: 0 };
   const total = res?.total ?? 0;
   const repos = usedRepos(issues);
   const statusOpt = (st: Filter) => {
@@ -187,7 +187,7 @@ function IssueDetail({ issue }: { issue: Issue }) {
   const [dlg, ask] = useConfirm();
   const { run, toastEl } = useAct();
   // 改優先度、指派、狀態帶畫面讀到的 version(別人先改了就提示、不蓋掉);留言不算修改本體,不帶
-  const upd = (args: Record<string, unknown>) => run(() => updateIssue(issue, args, !("comment" in args)));
+  const upd = (change: IssueChange) => run(() => updateIssue(issue, change, !("comment" in change)));
   const projects = useProjects();
   const proj = issue.project ? projects.find((p) => p.id === issue.project) : undefined;
   const open = issue.status === "open";
@@ -213,11 +213,11 @@ function IssueDetail({ issue }: { issue: Issue }) {
             ...kit.agents.filter((x) => x.active !== false || x.id === issue.assignee).map((x) => ({ label: x.name, checked: x.id === issue.assignee, onClick: () => upd({ assignee: x.id }) })),
             "sep",
             { label: "編輯…", onClick: () => setEditing(true) },
-            { label: "移到垃圾桶…", danger: true, onClick: () => ask({ title: `把 ${issueKey(issue)} 移到垃圾桶?`, message: "移到垃圾桶後不會出現在列表與看板;組織管理員可以從垃圾桶還原。", buttons: [{ label: "移到垃圾桶", danger: true, onClick: async () => { const r = await run(() => action("issue_delete", { id: issue.id }), "已移到垃圾桶"); if (r !== undefined) dev.setSelectedIssue(undefined, "replace"); } }] }) },
+            { label: "移到垃圾桶…", danger: true, onClick: () => ask({ title: `把 ${issueKey(issue)} 移到垃圾桶?`, message: "移到垃圾桶後不會出現在列表與看板;組織管理員可以從垃圾桶還原。", buttons: [{ label: "移到垃圾桶", danger: true, onClick: async () => { const r = await run(() => deleteIssue(issue.id), "已移到垃圾桶"); if (r !== undefined) dev.setSelectedIssue(undefined, "replace"); } }] }) },
           ]} />
           <button className="btn" title="這個 Issue 的對話頻道(已有就跳過去,沒有就建立)" onClick={async () => {
             // 已有綁這個 Issue 的頻道:核心直接回傳那個;沒有就建立(名稱用 Issue 標題,成員含自己與指派的角色)
-            const c = await run(() => action<{ id: string }>("channel_create", { name: issue.title.slice(0, 80), issueId: issue.id, members: issue.assignee ? [`agent:${issue.assignee}`] : [] }));
+            const c = await run(() => createChannel({ name: issue.title.slice(0, 80), issueId: issue.id, members: issue.assignee ? [`agent:${issue.assignee}`] : [] }));
             if (c) go("channels", c.id);
           }}><SIcon name="bubble.left.and.bubble.right" /> 開對話頻道</button>
           <IssueAcceptButton issue={issue} run={run} />

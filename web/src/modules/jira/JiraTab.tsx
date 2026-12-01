@@ -1,19 +1,20 @@
 // 開發進度 › Jira 匯入(plugin jira 的分頁,見 modules/jira/index.ts):設定組織的 Jira 連線(Cloud 用 email + API token,Server/DC 用個人存取權杖),
-// 選專案後把 Issue(含留言與圖片)匯入目前組織。資料:view jira;動作:jira_setup / jira_projects / jira_import。
+// 選專案後把 Issue(含留言與圖片)匯入目前組織。讀寫在 ./api.ts。
 // 後端一次只匯入一頁(最多 100 筆),畫面照游標一頁一頁呼叫(每頁之間等後端閘門的間隔,可以按「停止」);
 // 再匯入一次會更新同一筆(用 Jira 網址比對),不會重複。只讀 Jira,不會改 Jira 上的東西。設定與匯入都是組織管理員。
 import { useEffect, useRef, useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
 import { Banner } from "../../components/Callout";
 import { Check } from "../../components/Check";
 import { EmptyState } from "../../components/EmptyState";
 import { fieldClass } from "../../components/Field";
 import { SIcon } from "../../components/SIcon";
+import { importJira, jiraProjects, jiraQuery, setupJira } from "./api";
 import { addPage, emptyTotals, GAP_MS, isCloudURL, nextRequest, sameBase, type JiraView, type PageResult, type Project, type Totals } from "./model";
 import css from "./jira.module.css";
 
 export function JiraTab() {
-  const [jira, err] = useView<JiraView>("jira", ["jira"]);
+  const { data: jira, error: err } = useQuery(jiraQuery);
   const [editing, setEditing] = useState(false);
   if (err && !jira) return <EmptyState title="讀不到 Jira 設定" icon="square.and.arrow.down" message={err} />;
   if (!jira) return <EmptyState title="讀取中…" icon="square.and.arrow.down" />;
@@ -77,7 +78,7 @@ function SetupForm({ jira, onSaved, onCancel }: { jira: JiraView; onSaved: () =>
       {error && <Banner>{error}</Banner>}
       <div className="row gap8">
         <button className="btn primary" disabled={busy || !baseURL.trim() || (needToken && !token.trim())}
-          onClick={() => run(async () => { const t = token; setToken(""); await action("jira_setup", { baseURL, email, token: t }); onSaved(); })}>
+          onClick={() => run(async () => { const t = token; setToken(""); await setupJira({ baseURL, email, token: t }); onSaved(); })}>
           {busy ? "連線中…" : "連線"}
         </button>
         {onCancel && <button className="btn" onClick={onCancel}>取消</button>}
@@ -98,7 +99,7 @@ function ProjectPicker() {
   const stop = useRef(false);
   const load = useRun();
   const imp = useRun();
-  useEffect(() => { void load.run(async () => setProjects(await action<Project[]>("jira_projects"))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load.run(async () => setProjects(await jiraProjects())); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 一頁一頁匯入:有下一頁就等閘門的間隔再呼叫;中途失敗保留已匯入的結果(重按會從頭來,已匯入的算略過)
   const start = () => imp.run(async () => {
@@ -107,7 +108,7 @@ function ProjectPicker() {
     let acc = emptyTotals();
     let req: { cursor?: string } | null = {};
     while (req) {
-      const r: PageResult = await action<PageResult>("jira_import", { projects: picked, includeClosed, ...req });
+      const r: PageResult = await importJira({ projects: picked, includeClosed, ...req });
       acc = addPage(acc, r);
       setTotals(acc);
       req = nextRequest(r);

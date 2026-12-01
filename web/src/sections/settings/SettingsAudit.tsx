@@ -1,14 +1,12 @@
 // 設定 › 稽核紀錄:整台伺服器的稽核(核心 GET /api/admin/audit,只有伺服器管理員看得到這頁)。唯讀;篩選只在已經讀到的筆數裡找。
 import { useState } from "react";
-import { useActionQuery } from "../../api";
+import { useQuery } from "../../api";
+import { auditQuery, type AuditEntry } from "../../server/admin";
 import { ErrorText } from "../../components/ErrorText";
 import { SearchField } from "../../components/SearchField";
 import { dateTime } from "../../lib/format";
-import type { ActorView } from "../../types";
 import { Form, Row, Section } from "./form";
 import css from "./settings.module.css";
-
-type AuditEntry = { id: number; at: string; userId: string; email: string; source?: string; actorRef?: ActorView; action: string; org?: string; detail?: Record<string, unknown> };
 
 const LIMITS = [100, 500, 1000];
 const who = (e: AuditEntry) => e.email || e.actorRef?.name || e.userId || "(未登入)";
@@ -17,7 +15,7 @@ const detailText = (e: AuditEntry) => (e.detail && Object.keys(e.detail).length 
 export function SettingsAudit() {
   const [limit, setLimit] = useState(LIMITS[0]);
   const [query, setQuery] = useState("");
-  const [entries, error] = useActionQuery<AuditEntry[]>("audit_list", { limit });
+  const { data: entries, error } = useQuery(auditQuery(limit));
   const q = query.trim().toLowerCase();
   const shown = (entries ?? []).filter((e) => !q || [who(e), e.action, e.org ?? "", detailText(e)].some((s) => s.toLowerCase().includes(q)));
   return (

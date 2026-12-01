@@ -1,6 +1,6 @@
 // 設定 › 團隊:組織成員(接核心)與值班表(只讀;只有範例資料時才有內容)(Swift 的 SettingsTeamPane)
 // 輪值與升級規則、換班還沒有後端實作,不放只存在畫面上的設定。
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { ActorAvatar } from "../../components/Avatar";
 import { Pill } from "../../components/Pill";
 import { useDirectory } from "../../lib/directory";

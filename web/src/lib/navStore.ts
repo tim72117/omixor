@@ -132,7 +132,7 @@ export class RouteStore {
     if (this.snap.canGoBack) this.env.back();
   }
 
-  /** 後端目前頁(view「nav」)有更新時呼叫;規則見檔頭第 4 點 */
+  /** 後端目前頁有更新時呼叫;規則見檔頭第 4 點(目前伺服器不記目前頁,lib/nav.ts 只在啟動時給預設落點) */
   onBackendNav(nav: BackendNav | undefined): void {
     if (!nav?.section) return;
     const key = backendKey(nav.section, nav.focusId || undefined);

@@ -1,6 +1,7 @@
 // AI 自動化 › 派發:看哪一個角色被派了哪些任務(跨所有角色的總表),以及每個角色目前的負載
 import { useEffect } from "react";
-import { useView } from "../../api";
+import { useQuery } from "../../api";
+import { runnersQuery } from "../../server/runners";
 import { AgentAvatar } from "../../components/Avatar";
 import { Card } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
@@ -10,7 +11,7 @@ import { color } from "../../lib/color";
 import { useDirectory } from "../../lib/directory";
 import { go, useRouteChoice, useRouteParam } from "../../lib/nav";
 import { pickKnown } from "../../lib/pickKnown";
-import { PRIORITY_COLOR, PRIORITY_LABEL, TASK_COLOR, TASK_ICON, TASK_LABEL, leaseLabel, taskOpen, type AgentTask, type AgentTaskStatus, type RunnersView } from "../../models";
+import { PRIORITY_COLOR, PRIORITY_LABEL, TASK_COLOR, TASK_ICON, TASK_LABEL, leaseLabel, taskOpen, type AgentTask, type AgentTaskStatus } from "../../models";
 import { relative } from "../../lib/format";
 import { taskNeedsHelp } from "./needsHelpModel";
 import { isHeld } from "./runLogModel";
@@ -29,7 +30,7 @@ type DispatchProps = { openTask: (task: AgentTask) => void; openHelp: (taskId: s
 export function AutoDispatch({ openTask, openHelp, openLog }: DispatchProps) {
   const d = useAuto();
   // 舊版 server 讀不到就不標示
-  const [runners] = useView<RunnersView>("runners", ["agents", "orgs"]);
+  const { data: runners } = useQuery(runnersQuery, { topics: ["agents", "orgs"] });
   const issueLabel = useIssueLabel(), isIssueRef = useIsIssueRef();
   const dir = useDirectory();
   // 範圍與角色篩選存在網址(?scope=all&role=…):重新整理、上一頁都會還原;選角色用 push,其餘 replace

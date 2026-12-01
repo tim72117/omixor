@@ -4,7 +4,7 @@ import { HealthBadge } from "../../components/Badge";
 import { EmptyState } from "../../components/EmptyState";
 import { SIcon } from "../../components/SIcon";
 import { color } from "../../lib/color";
-import { useOmixor } from "../../lib/directory";
+import { useOmixor } from "../sampleStubs";
 import { num, pct } from "../../lib/format";
 import { useWidth } from "../../lib/hooks";
 import { HEALTH, type HealthKey, type Service } from "../../models";

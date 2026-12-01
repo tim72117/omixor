@@ -1,5 +1,4 @@
-// 功能開關:清單與兩層開關都在核心(core/model/features.go),後端 view「system」轉給畫面
-// (omixor server 模式由 server/adapter.ts 提供;source / error 說明讀不到時的原因)。
+// 功能開關:清單與兩層開關都在核心(core/model/features.go),server/system.ts 讀給畫面(source / error 說明讀不到時的原因)。
 //
 //   系統層(server):伺服器管理員在「系統」頁決定這台伺服器開放哪些功能
 //   組織層(最上層的 features):組織管理員在「設定 › 功能」開關自己組織要用的功能
@@ -10,12 +9,13 @@
 // 不會出現空頁面)。
 // 分頁:key 是「頁面.分頁」;web 才有、核心沒登記的分頁(目前沒有)不給 key,永遠顯示。
 // 選用模組(後端編進來才有,例如 integrations = 開發進度 › Repositories(development.repos)與 設定 › 程式碼倉庫):
-// view 的 modules 列出編進來的模組、webOnlyTabs 列出模組登記的 web 獨有分頁(原本的開發進度 › GitLab 已併進 Repositories,現在是空的);
+// system 的 modules 列出編進來的模組、webOnlyTabs 列出模組登記的 web 獨有分頁(原本的開發進度 › GitLab 已併進 Repositories,現在是空的);
 // 沒編進來的模組,它的功能不在清單裡(分頁自然不顯示),設定頁也用 hasModule 隱藏。
 //
-// 全畫面只讀一次 view(App 裡的 <FeaturesSync />),其他地方用 useFeatures() / canGo() 讀同一份。
+// 全畫面共用一份(App 裡的 useFeaturesSync),其他地方用 useFeatures() / canGo() 讀同一份。
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { action, useView } from "./api";
+import { useQuery } from "./api";
+import { saveOrgFeatures, saveServerFeatures, systemQuery, systemView } from "./server/system";
 import { flagsOf, type Flags } from "./featureFlags.ts";
 import type { SectionId } from "./types";
 
@@ -84,8 +84,6 @@ export type SystemView = {
   /** core 剛讀到 / cached 用最後一份 / fallback 保守預設 / loading 還在讀 */
   source: "core" | "cached" | "fallback" | "loading";
   error: string;
-  alwaysOn: string[];
-  notice: { seq: number; text: string };
   /** 後端編進來的選用模組(例如 integrations;舊版後端沒有這個欄位時當作全部都有) */
   modules?: string[];
   /** web 才有、核心沒登記的分頁(由選用模組登記;舊版後端沒有時用 WEB_ONLY_TABS_FALLBACK) */
@@ -112,7 +110,7 @@ export function useLocalNotice() {
   return useSyncExternalStore((f) => (noticeSubs.add(f), () => noticeSubs.delete(f)), () => localNotice);
 }
 
-// 讀不到 view「system」的原因(網路斷了、後端錯誤);讀不到時用保守預設,不是一律放行
+// 讀不到功能開關的原因(網路斷了、後端錯誤);讀不到時用保守預設,不是一律放行
 let loadError: string | undefined;
 const errSubs = new Set<() => void>();
 const setLoadError = (e: string | undefined) => {
@@ -125,9 +123,9 @@ export function useFeaturesError(): string | undefined {
   return useSyncExternalStore((f) => (errSubs.add(f), () => errSubs.delete(f)), () => loadError);
 }
 
-/** 放在 App 裡一次:讀 view「system」,換組織、改設定時自動重讀 */
+/** 放在 App 裡一次:讀功能開關,換組織、改設定時自動重讀 */
 export function useFeaturesSync(): SystemView | undefined {
-  const [v, err] = useView<SystemView>("system", ["orgs"]);
+  const { data: v, error: err } = useQuery(systemQuery, { topics: ["orgs"] });
   useEffect(() => { if (v && Array.isArray(v.features)) setCurrent(v); }, [v]);
   // 讀到過就沿用最後一份(錯誤顯示在畫面上方);從來沒讀到時,flagsOf 用保守預設
   useEffect(() => { setLoadError(err); }, [err]);
@@ -176,24 +174,20 @@ export function useFeatureTabs<T extends string>(tabs: readonly T[], tab: T, set
 // 帶上畫面顯示的組織:後端和目前的組織不同(別的分頁或別人剛切換了組織)就拒絕(409),不會改到別的組織
 export async function saveFeature(f: FeatureState, on: boolean): Promise<SystemView> {
   const org = current?.org ?? "";
-  const v = on === f.default
-    ? await action<SystemView>("system_save", { org, reset: [f.key] })
-    : await action<SystemView>("system_save", { org, features: { [f.key]: on } });
+  const v = await saveOrgFeatures(org, on === f.default ? { reset: [f.key] } : { features: { [f.key]: on } });
   setCurrent(v);
   return v;
 }
 
 /** 系統頁:改系統層(這台伺服器開放的功能;要伺服器管理員);改回預設值時拿掉改過的值 */
 export async function saveServerFeature(f: ServerFeatureState, on: boolean): Promise<SystemView> {
-  const v = on === f.systemDefault
-    ? await action<SystemView>("server_features_save", { reset: [f.key] })
-    : await action<SystemView>("server_features_save", { features: { [f.key]: on } });
+  const v = await saveServerFeatures(on === f.systemDefault ? { reset: [f.key] } : { features: { [f.key]: on } });
   setCurrent(v);
   return v;
 }
 
 export async function reloadFeatures(): Promise<SystemView> {
-  const v = await action<SystemView>("system_reload");
+  const v = await systemView();
   setCurrent(v);
   return v;
 }

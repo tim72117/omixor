@@ -1,6 +1,6 @@
 // 服務分頁:左邊清單、右邊詳細資料(Swift 的 InfraServicesTab.swift + InfraServiceDetail.swift)
 import { useEffect, useState } from "react";
-import { tool } from "../../api";
+import { tool, useOmixor, useList } from "../sampleStubs";
 import { ActorLabel } from "../../components/Avatar";
 import { EnvBadge, HealthBadge, RunStatusBadge } from "../../components/Badge";
 import { Card, cardTitleClass } from "../../components/Card";
@@ -16,9 +16,8 @@ import { SearchField } from "../../components/SearchField";
 import { SIcon } from "../../components/SIcon";
 import { StatusDot } from "../../components/StatusDot";
 import { useAct } from "../../components/Toast";
-import { useOmixor } from "../../lib/directory";
 import { num, pct, t, relative } from "../../lib/format";
-import { useList, useWidth } from "../../lib/hooks";
+import { useWidth } from "../../lib/hooks";
 import {
   ALERT_STATE, ENV_ORDER, HEALTH, HEALTH_ORDER, healthRank, SEVERITY, TIME_RANGE,
   type Alert, type Deployment, type EnvKey, type HealthKey, type Server, type Service,

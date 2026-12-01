@@ -1,7 +1,10 @@
 // AI 自動化 › 虛擬角色:角色設定、例行任務、指派任務、看任務進度(Swift 的 AutoAgentsView)
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { Fragment, useEffect, useState } from "react";
-import { ApiError, action, tool, useRun, useView } from "../../api";
+import { ApiError, useQuery, useRun } from "../../api";
+import { agentPrompt, cancelTask, createTask, deleteAgent, requeueTask, runRoutine, saveAgent } from "../../server/agents";
+import { cabinetQuery } from "../../server/cabinet";
+import { issuesQuery } from "../../server/issues";
 import { AgentAvatar } from "../../components/Avatar";
 import { Card } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
@@ -17,15 +20,16 @@ import { useDirectory } from "../../lib/directory";
 import { go, type SetMode } from "../../lib/nav";
 import {
   DOC_ACCESS_LABEL, PRIORITIES, canManageAgents, PRIORITY_COLOR, PRIORITY_LABEL, ROUTINE_KIND_LABEL, TASK_COLOR, TASK_ICON, TASK_LABEL, leaseLabel, tabTitle, taskOpen,
-  type Agent, type AgentRoutine, type AgentTask, type AgentTaskStatus, type CabinetSection, type CabinetView, type DocAccess, type Priority, type RoutineKind,
+  type Agent, type AgentRoutine, type AgentTask, type AgentTaskStatus, type CabinetSection, type DocAccess, type Priority, type RoutineKind,
 } from "../../models";
 import { relative } from "../../lib/format";
 import { useIssueLabel, useIsIssueRef } from "../development/issueApi";
-import { issueKey, type Issue } from "../development/issueModel";
+import { issueKey } from "../development/issueModel";
 import { TransferTasksModal } from "./TransferTasks";
 import css from "./automation.module.css";
 import { IntInput } from "../../components/IntInput";
 import { routineForSave, routineTimeReady } from "./routineModel.ts";
+import { agentConflict, agentDraft, conflictText, rebaseAgentDraft, rebasedText } from "./agentModel.ts";
 import { useAuto } from "./autoShared";
 import { canGo } from "../../features";
 import { disclosureClass } from "../../components/Disclosure";
@@ -102,14 +106,14 @@ export function AutoAgents({ selection, setSelection }: { selection?: string; se
 
 function AgentDetail({ agent, tasks, edit }: { agent: Agent; tasks: AgentTask[]; edit: () => void }) {
   const manage = canManageAgents(useAuto().agents);
-  const [cab] = useView<CabinetView>("cabinet");
+  const { data: cab } = useQuery(cabinetQuery);
   const issueLabel = useIssueLabel(), isIssueRef = useIsIssueRef();
   const dir = useDirectory();
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
   const [priority, setPriority] = useState<Priority>("normal");
   const [issue, setIssue] = useState(""); // 選填:連到的 Issue(key);任務會出現在那張 Issue 的卡片上
-  const [issues] = useView<Issue[]>("issues");
+  const { data: issues } = useQuery(issuesQuery);
   const openIssues = (Array.isArray(issues) ? issues : []).filter((i) => i.status === "open");
   const [selectedTask, setSelectedTask] = useState<string>();
   const [transferring, setTransferring] = useState(false);
@@ -120,12 +124,11 @@ function AgentDetail({ agent, tasks, edit }: { agent: Agent; tasks: AgentTask[];
   const layout = Array.isArray(cab?.layout) ? cab!.layout : [];
   const sorted = [...tasks].sort((a, b) => (taskOpen(a.status) ? 0 : 1) - (taskOpen(b.status) ? 0 : 1) || b.updatedAt.localeCompare(a.updatedAt));
   const copyPrompt = (key: string, task?: string) => run(async () => {
-    const r = await action<{ text?: string } | string>("agent_prompt", { agent: agent.id, ...(task ? { task } : {}) });
-    copy(key, typeof r === "string" ? r : r?.text ?? "");
+    copy(key, await agentPrompt(agent.id, task));
   });
   const assign = () => run(async () => {
-    const r = await tool<{ id?: string; task?: { id?: string } }>("agent_task_create", { assign_to: agent.id, title: title.trim(), instructions, priority, ...(issue ? { issue } : {}) });
-    const id = r?.id ?? r?.task?.id;
+    const r = await createTask({ agentId: agent.id, title: title.trim(), instructions, priority, ...(issue ? { issue } : {}) });
+    const id = r?.id;
     if (id) setSelectedTask(id);
     setTitle(""); setInstructions(""); setPriority("normal"); setIssue("");
   });
@@ -168,7 +171,7 @@ function AgentDetail({ agent, tasks, edit }: { agent: Agent; tasks: AgentTask[];
           <div key={r.id} className="row gap8">
             <Icon name="clock.arrow.circlepath" size={14} color={r.enabled ? "var(--blue)" : "var(--fg2)"} />
             <div className="col grow"><span>{r.title}</span><span className="caption muted">{scheduleLabel(r)}{r.enabled ? ` · 下次 ${fmtMDHM(nextRun(r))}` : " · 已停用"}</span></div>
-            {manage && <button className="btn link" disabled={busy} onClick={() => run(() => action("agent_routine_run", { agent: agent.id, routine: r.id }))}>現在排一筆</button>}
+            {manage && <button className="btn link" disabled={busy} onClick={() => run(() => runRoutine(agent.id, r.id))}>現在排一筆</button>}
           </div>
         ))}
       </Card>
@@ -238,10 +241,10 @@ function AgentDetail({ agent, tasks, edit }: { agent: Agent; tasks: AgentTask[];
                   {taskOpen(tk.status) ? (
                     <>
                       <button className="btn small" onClick={() => copyPrompt(tk.id, tk.id)}><Icon name="doc.on.clipboard" size={11} />{copied === tk.id ? "已複製" : "複製給 Claude Code"}</button>
-                      {manage && <button className="btn small danger" disabled={busy} onClick={() => run(() => action("agent_task_cancel", { id: tk.id }))}>取消任務</button>}
-                      {manage && tk.status !== "queued" && <button className="btn small" disabled={busy} onClick={() => run(() => action("agent_task_requeue", { id: tk.id }))}>退回待領取</button>}
+                      {manage && <button className="btn small danger" disabled={busy} onClick={() => run(() => cancelTask(tk.id))}>取消任務</button>}
+                      {manage && tk.status !== "queued" && <button className="btn small" disabled={busy} onClick={() => run(() => requeueTask(tk.id))}>退回待領取</button>}
                     </>
-                  ) : manage && <button className="btn small" disabled={busy} onClick={() => run(() => action("agent_task_requeue", { id: tk.id }))}>重新排入</button>}
+                  ) : manage && <button className="btn small" disabled={busy} onClick={() => run(() => requeueTask(tk.id))}>重新排入</button>}
                 </div>
               </div>
             )}
@@ -255,12 +258,15 @@ function AgentDetail({ agent, tasks, edit }: { agent: Agent; tasks: AgentTask[];
 // MARK: - 編輯角色
 
 function EditSheet({ original, onClose, onSaved }: { original: Agent; onClose: () => void; onSaved: (id?: string) => void }) {
-  const [draft, setDraft] = useState<Agent>({ ...original, routines: original.routines.map((r) => ({ ...r })), docAccess: { ...(original.docAccess ?? {}) } });
+  const [base, setBase] = useState(original); // 草稿是從哪一份改的
+  const [draft, setDraft] = useState<Agent>(() => agentDraft(original));
+  const [conflict, setConflict] = useState<{ current?: Agent }>();
+  const [notice, setNotice] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [needTransfer, setNeedTransfer] = useState<Partial<Record<AgentTaskStatus, number>>>(); // 刪角色 409:名下有任務,要先轉移
   const allAgents = useAuto().agents?.agents ?? [];
-  const [cab] = useView<CabinetView>("cabinet");
-  const { busy, error, run } = useRun();
+  const { data: cab } = useQuery(cabinetQuery);
+  const { busy, error, run, setError } = useRun();
   const isNew = !original.id;
   const set = (p: Partial<Agent>) => setDraft((d) => ({ ...d, ...p }));
   const setRoutine = (id: string, p: Partial<AgentRoutine>) => setDraft((d) => ({ ...d, routines: d.routines.map((r) => (r.id === id ? { ...r, ...p } : r)) }));
@@ -268,13 +274,30 @@ function EditSheet({ original, onClose, onSaved }: { original: Agent; onClose: (
   const timesReady = titled.every(routineTimeReady);
   const save = () => run(async () => {
     const a = { ...draft, name: draft.name.trim(), routines: titled.map(routineForSave) };
-    const r = await action<Agent | { id?: string }>("agent_upsert", a as unknown as Record<string, unknown>);
-    onSaved((r as { id?: string })?.id ?? a.id);
-    onClose();
+    setConflict(undefined);
+    setNotice(undefined);
+    try {
+      const r = await saveAgent({ ...a, baseRevision: base.revision });
+      onSaved(r?.id ?? a.id);
+      onClose();
+    } catch (e) {
+      const c = agentConflict(e);
+      if (!c) throw e;
+      setConflict(c);
+      throw new Error(conflictText(c));
+    }
   });
+  const rebase = (latest: Agent) => {
+    const r = rebaseAgentDraft(base, draft, latest);
+    setDraft(r.draft);
+    setBase(latest);
+    setConflict(undefined);
+    setError(undefined);
+    setNotice(rebasedText(r.clashes));
+  };
   const del = () => run(async () => {
     try {
-      await action("agent_delete", { id: original.id });
+      await deleteAgent(original.id);
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.data?.code === "agentHasTasks") { // 名下有任務:跳出「轉移給…」再重送
@@ -342,6 +365,8 @@ function EditSheet({ original, onClose, onSaved }: { original: Agent; onClose: (
         <button className={"btn link " + css.start} onClick={() => setDraft((d) => ({ ...d, routines: [...d.routines, newRoutine()] }))}><Icon name="plus" size={12} />新增例行任務</button>
       </div>
       <ErrorText>{error}</ErrorText>
+      {conflict?.current && <button className={"btn " + css.start} onClick={() => rebase(conflict.current!)}>併入別人的修改(保留我改過的欄位)</button>}
+      {notice && <span className="caption c-warn">{notice}</span>}
       {!timesReady && <span className="caption muted">請填好例行任務的時間。</span>}
       <div className="row gap8">
         {!isNew && <button className="btn danger" onClick={() => setConfirmDelete(true)}>刪除角色</button>}

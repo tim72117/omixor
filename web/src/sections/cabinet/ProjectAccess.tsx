@@ -1,28 +1,30 @@
 // 專案的成員與倉庫連結(從 ProjectBar 的選單打開)。能不能改只決定顯示,權限由核心判斷:
 // 成員的增刪改要組織管理員或專案管理員(project.myRole 是 admin);倉庫連結要組織管理員。
 import { useState } from "react";
-import { action, useActionQuery, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { useIsOrgAdmin } from "../development/issueApi";
+import { linkProjectRepo, projectMembersQuery, removeProjectMember, setProjectMember, unlinkProjectRepo } from "../../server/projects";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
 import { iconButtonClass } from "../../components/IconButton";
 import { Modal } from "../../components/Modal";
 import { Pill } from "../../components/Pill";
 import { useDirectory } from "../../lib/directory";
-import type { Project, ProjectMember } from "../../models";
+import type { Project } from "../../models";
 import s from "./cabinet.module.css";
 
 const ROLES = [{ id: "member", label: "成員" }, { id: "admin", label: "專案管理員" }];
 const roleLabel = (id: string) => ROLES.find((r) => r.id === id)?.label ?? id;
 
 export function ProjectMembersSheet({ project, onClose }: { project: Project; onClose: () => void }) {
-  const [members, loadError, reload] = useActionQuery<ProjectMember[]>("project_members", { id: project.id }, ["projects"]);
+  const { data: members, error: loadError, reload } = useQuery(projectMembersQuery(project.id), { topics: ["projects"] });
   const dir = useDirectory();
   const [actor, setActor] = useState("");
   const [role, setRole] = useState("member");
   const { busy, error, run } = useRun();
   const canEdit = project.myRole === "admin";
   const apply = (f: () => Promise<unknown>) => run(async () => { await f(); reload(); });
-  const save = (who: string, r: string) => apply(() => action("project_member_set", { id: project.id, actor: who, role: r }));
+  const save = (who: string, r: string) => apply(() => setProjectMember(project.id, who, r));
   const taken = new Set((members ?? []).map((m) => m.node));
   const candidates = [
     ...dir.people.map((p) => ({ node: "user:" + p.id, label: p.name === p.id ? p.id : `${p.name}(${p.id})` })),
@@ -45,7 +47,7 @@ export function ProjectMembersSheet({ project, onClose }: { project: Project; on
               <select className="select" disabled={busy} value={m.role} onChange={(e) => void save(m.node, e.target.value)}>
                 {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
               </select>
-              <button className={iconButtonClass.normal} title="移除" disabled={busy} onClick={() => void apply(() => action("project_member_remove", { id: project.id, actor: m.node }))}><Icon name="trash" size={14} /></button>
+              <button className={iconButtonClass.normal} title="移除" disabled={busy} onClick={() => void apply(() => removeProjectMember(project.id, m.node))}><Icon name="trash" size={14} /></button>
             </>
           ) : <Pill text={roleLabel(m.role)} />}
         </div>
@@ -71,11 +73,10 @@ export function ProjectMembersSheet({ project, onClose }: { project: Project; on
 }
 
 export function ProjectReposSheet({ project, onClose }: { project: Project; onClose: () => void }) {
-  const [org] = useView<{ canEdit: boolean }>("members", ["members", "orgs"]);
   const [repo, setRepo] = useState("");
   const { busy, error, run } = useRun();
-  const canEdit = !!org?.canEdit;
-  const link = () => repo.trim() && run(async () => { await action("project_repo_link", { id: project.id, repo: repo.trim() }); setRepo(""); });
+  const canEdit = useIsOrgAdmin();
+  const link = () => repo.trim() && run(async () => { await linkProjectRepo(project.id, repo.trim()); setRepo(""); });
   return (
     <Modal open onClose={onClose} width={480} title={`「${project.name}」連結的倉庫`}>
       <span className="caption muted">連結只用在預設值與篩選,不影響權限:建立 Issue 沒指定專案、倉庫只連到一個專案時預設放進那個專案。</span>
@@ -84,7 +85,7 @@ export function ProjectReposSheet({ project, onClose }: { project: Project; onCl
         <div key={r} className="row gap8">
           <Icon name="chevron.left.forwardslash.chevron.right" size={14} />
           <span className="grow mono ellipsis">{r}</span>
-          {canEdit && <button className={iconButtonClass.normal} title="取消連結" disabled={busy} onClick={() => void run(() => action("project_repo_unlink", { id: project.id, repo: r }))}><Icon name="trash" size={14} /></button>}
+          {canEdit && <button className={iconButtonClass.normal} title="取消連結" disabled={busy} onClick={() => void run(() => unlinkProjectRepo(project.id, r))}><Icon name="trash" size={14} /></button>}
         </div>
       ))}
       {canEdit ? (

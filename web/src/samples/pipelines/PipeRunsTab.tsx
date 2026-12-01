@@ -1,6 +1,6 @@
 // CI/CD › 執行紀錄:左邊列表、右邊詳情(Swift 的 PipeRunsTab / PipeRunDetail / PipeStageGraph / PipeLogViewer)
 import { useEffect, useState, type ReactNode } from "react";
-import { action, tool } from "../../api";
+import { action, tool, useOmixor, useList } from "../sampleStubs";
 import { ActorAvatar, ActorLabel } from "../../components/Avatar";
 import { AIBadge, EnvBadge, RunStatusBadge } from "../../components/Badge";
 import { Callout } from "../../components/Callout";
@@ -18,9 +18,8 @@ import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { copyText } from "../../lib/clipboard";
 import { color } from "../../lib/color";
-import { useOmixor } from "../../lib/directory";
 import { dur, t, relative } from "../../lib/format";
-import { useList, useWidth } from "../../lib/hooks";
+import { useWidth } from "../../lib/hooks";
 import { ENV, RUN, RUN_ORDER, type PipelineJob, type PipelineRun, type RunStatusKey } from "../../models";
 
 import s from "./pipelines.module.css";

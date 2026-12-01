@@ -1,8 +1,8 @@
 // 監控 › 網站訪客(plugin visitors 的分頁,見 modules/visitors/index.ts):網站的會員與訪客統計(後台「會員」頁同一份資料),
-// 用組織設定的網站網址與管理員 token(組織憑證)讀取;唯讀。資料:view visitors(設定、憑證狀態)、action site_visitors(統計)、visitors_settings(改網址)。
+// 用組織設定的網站網址與管理員 token(組織憑證)讀取;唯讀。讀寫在 ./api.ts。
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, XAxis, YAxis } from "recharts";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
 import { Banner } from "../../components/Callout";
 import { Card, cardClass } from "../../components/Card";
 import { disclosureClass } from "../../components/Disclosure";
@@ -14,7 +14,7 @@ import { Spinner } from "../../components/Spinner";
 import { hm, relative } from "../../lib/format";
 import { OrgCredentialRow } from "../../sections/settings/OrgCredential";
 import { Section } from "../../sections/settings/form";
-import type { OrgCredential } from "../../server/credentials";
+import { saveVisitorsSettings, siteVisitors, visitorsQuery, type VisitorsView } from "./api";
 import css from "./visitors.module.css";
 
 // MARK: 模型(Visitors/SiteVisitors.swift;缺欄位一律用預設值)
@@ -71,13 +71,11 @@ function label(name: string): string {
   return ({ "": "(直接進站)", under10s: "不到 10 秒", "10to60s": "10–60 秒", over60s: "超過 1 分鐘", bot: "爬蟲", mobile: "手機", tablet: "平板", desktop: "電腦" } as Record<string, string>)[name] ?? name;
 }
 
-/** view visitors(server.ts 的 visitorsView) */
-type VisitorsView = { settings: { baseUrl: string; name: string }; credential: OrgCredential; canEdit: boolean; configured: boolean; error?: string | null };
-/** action site_visitors:統計 + 資料的新舊(上游出錯或限流時是舊資料,附原因) */
+/** siteVisitors:統計 + 資料的新舊(上游出錯或限流時是舊資料,附原因) */
 type Snapshot = { fetchedAt?: string; stale?: boolean; rateLimited?: boolean; staleReason?: string };
 
 export function VisitorsTab() {
-  const [v, err] = useView<VisitorsView>("visitors");
+  const { data: v, error: err } = useQuery(visitorsQuery);
   if (err && !v) return <EmptyState title="讀不到網站訪客設定" icon="person.3" message={err} />;
   if (!v) return <EmptyState title="讀取中…" icon="person.3" />;
   if (!v.configured) return <div className="page-scroll"><div className="page-inner"><div className={"col " + css.setup}><VisitorsSetup v={v} /></div></div></div>;
@@ -103,7 +101,7 @@ function VisitorsSetup({ v }: { v: VisitorsView }) {
             </div>
             <span className="caption muted">只收 https。網站在內網時,請伺服器維運者把主機名稱加進 OMIXOR_VISITORS_ALLOWED_HOSTS。</span>
             {error && <Banner>{error}</Banner>}
-            <div className="row gap8"><button className="btn" disabled={busy || !baseUrl.trim()} onClick={() => void run(() => action("visitors_settings", { baseUrl: baseUrl.trim(), name: name.trim() }))}>儲存</button></div>
+            <div className="row gap8"><button className="btn" disabled={busy || !baseUrl.trim()} onClick={() => void run(() => saveVisitorsSettings({ baseUrl: baseUrl.trim(), name: name.trim() }))}>儲存</button></div>
           </div>
         ) : <div className={"muted " + css.pad12}>{hasUrl ? v.settings.baseUrl : "組織還沒設定網站網址,請洽組織管理員。"}</div>}
       </Section>
@@ -129,7 +127,7 @@ function VisitorsMain({ v }: { v: VisitorsView }) {
     busyRef.current = true;
     setLoading(true);
     try {
-      const r = await action<any>("site_visitors", { range, refresh });
+      const r = await siteVisitors(range, refresh);
       setData(decode(r));
       setSnap({ fetchedAt: r?.fetchedAt, stale: !!r?.stale, rateLimited: !!r?.rateLimited, staleReason: r?.staleReason });
       setError(undefined);

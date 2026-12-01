@@ -1,6 +1,6 @@
 // 開發 › 概覽(Swift 的 DevOverviewTab.swift)
 import { Bar as RBar, BarChart, CartesianGrid, ComposedChart, Area, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useView } from "../../api";
+import { useView, useOmixor, useList } from "../sampleStubs";
 import { ActorAvatar } from "../../components/Avatar";
 import { AIBadge } from "../../components/Badge";
 import { Card, cardTitleClass } from "../../components/Card";
@@ -10,9 +10,7 @@ import { Pill } from "../../components/Pill";
 import { Bar } from "../../components/ProgressBar";
 import { SIcon } from "../../components/SIcon";
 import { color } from "../../lib/color";
-import { useOmixor } from "../../lib/directory";
 import { monthDay, now, pct, startOfDay, t } from "../../lib/format";
-import { useList } from "../../lib/hooks";
 import { RISK, WORK_TYPE, WORK_TYPE_ORDER, type PullRequest, type Repository, type Sprint, type WorkItem } from "../../models";
 import { useDev } from "../../sections/development/devShared";
 import { age, aiShare, avgCoverage, ChecksIcon, cycleTimeHours, hours, isActivePR, reviewWaitHours, sprintPoints, TypeTag, useSampleDev } from "./devSampleShared";

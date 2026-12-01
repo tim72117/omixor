@@ -4,13 +4,13 @@
 // 前端只用 <img src="data:image/svg+xml,…"> 顯示:img 裡的 SVG 不會執行腳本、不會載入外部資源,
 // 所以不用 dangerouslySetInnerHTML。點圖切換「版面寬度 / 原始大小」,圖下方可以展開原始描述;編輯文件時照舊改原文。
 import { useEffect, useState } from "react";
-import { action } from "../../api";
+import { renderDiagram, type RenderedDiagram } from "../../server/diagram";
 import { renderUnavailable } from "./missing.ts";
 import s from "./Diagram.module.css";
 
 export type DiagramKind = "wireframe" | "flowchart";
 
-type Rendered = { svg?: string; width?: number; height?: number; warnings?: string[]; error?: string; unavailable?: boolean };
+type Rendered = RenderedDiagram & { unavailable?: boolean };
 
 const NAMES: Record<DiagramKind, { noun: string; source: string }> = {
   wireframe: { noun: "線框圖", source: "線框圖描述(JSON)" },
@@ -54,7 +54,7 @@ export function DiagramBlock({ kind, source }: { kind: DiagramKind; source: stri
     if (hit) { setR(hit); return; }
     setR(null);
     let live = true;
-    action<Rendered>("diagram_svg", { kind, spec: source }).then(
+    renderDiagram(kind, source).then(
       (x) => { const v = x ?? { error: "沒有回應" }; if (!v.error) remember(key, v); if (live) setR(v); },
       (e) => live && setR(renderUnavailable(e) ? { unavailable: true } : { error: String(e?.message ?? e) }),
     );

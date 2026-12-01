@@ -1,7 +1,8 @@
 // AI 自動化 › 執行日誌:omixor-runner 回報的執行的電腦與任務紀錄(每台最近 50 筆),可依角色、結果篩選;
 // 每筆可展開成工具呼叫的時間線。網址:?tab=log&run=<runnerId:runId>(展開哪一筆,一次一筆)、&logRole=<角色 id>、&outcome=done|blocked|error。
 import { useEffect } from "react";
-import { useView } from "../../api";
+import { useQuery } from "../../api";
+import { runnersQuery } from "../../server/runners";
 import { Card } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorText } from "../../components/ErrorText";
@@ -9,7 +10,7 @@ import { Icon } from "../../components/Icon";
 import { Pill } from "../../components/Pill";
 import { dateTime, durationZh } from "../../lib/format";
 import { useRouteChoice, useRouteParam } from "../../lib/nav";
-import type { RunnerRun, RunnersView } from "../../models";
+import type { RunnerRun } from "../../models";
 import css from "./automation.module.css";
 import { RunLogPanel, RunWarnings } from "./RunLog";
 import { Runners } from "./Runners";
@@ -19,7 +20,7 @@ import { OUTCOME_FILTERS, OUTCOME_FILTER_LABEL, filterRuns, runRoles, shownOutco
 const RELOAD_MS = 10_000;
 
 export function AutoLog({ openTask }: { openTask: (taskId: string) => void }) {
-  const [v, err, reload] = useView<RunnersView>("runners", ["agents", "orgs"]);
+  const { data: v, error: err, reload } = useQuery(runnersQuery, { topics: ["agents", "orgs"] });
   const [role, setRole] = useRouteParam("logRole");
   const [outcome, setOutcome] = useRouteChoice<OutcomeFilter>("outcome", OUTCOME_FILTERS, "all");
   const [openRun, setOpenRun] = useRouteParam("run");

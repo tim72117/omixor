@@ -1,9 +1,8 @@
 // GitLab(公司自架)的資料型別、狀態樣式與詳情元件(Pipeline 的 jobs / stage / 失敗原因與紀錄、MR 的 head pipeline、核准與變更檔案)。只讀。
 // 原本是開發進度 › GitLab 分頁(Swift 版沒有);已併進 開發進度 › Repositories(sections/development/DevReposTab.tsx),
 // 這裡只留給 Repositories 的 repo 詳情與 設定 › 程式碼倉庫(./gitlabSettings)用的部分。
-// 資料:view gitlab;動作:gitlab_jobs、gitlab_job_log、gitlab_mr(見 omixor 文件櫃 DOC-32《console/docs/PORTING.md》)。
+// 型別與讀取在 server/gitlab.ts。
 import { useEffect, useState } from "react";
-import { action } from "../api";
 import { Banner } from "../components/Callout";
 import { Card } from "../components/Card";
 import { iconButtonClass } from "../components/IconButton";
@@ -12,40 +11,8 @@ import { Pill } from "../components/Pill";
 import { SIcon } from "../components/SIcon";
 import { relative } from "../lib/format";
 import { glStatusLabel } from "../lib/ciStatus";
-import type { OrgCredential } from "../server/credentials";
+import { gitlabJobLog, gitlabJobs, gitlabMR, type GLApproval, type GLJob, type GLMR, type GLMRDetail, type GLPipeline } from "../server/gitlab";
 import css from "./gitlab.module.css";
-
-type Connection = {
-  id: string; name: string; baseURL: string; auth: "oauth" | "approval" | "bearer" | "basic" | "none";
-  caCert?: string; insecure?: boolean;
-  oauth: { clientId: string; hasClientSecret: boolean; [k: string]: unknown }; [k: string]: unknown;
-};
-type ConnState = { account?: string | null; busy?: boolean; error?: string | null; lastTest?: string | null };
-export type GLProject = { id: number; key: string; name: string; path: string; description: string; defaultBranch: string; url: string; visibility: string; lastActivityAt?: string };
-export type GLApproval = { approved: boolean; required: number; left: number; approvedBy: string[] };
-export type GLMR = {
-  project: string; id: number; iid: number; title: string; author: string; authorName: string; sourceBranch: string; targetBranch: string;
-  draft: boolean; labels: string[]; reviewers: string[]; createdAt?: string; updatedAt?: string; url: string; sha: string;
-  mergeStatus: string; hasConflicts: boolean; pipeline?: { id: number; status: string; url: string } | null; approval?: GLApproval | null;
-};
-export type GLPipeline = {
-  project: string; id: number; iid: number; status: string; statusLabel: string; ref: string; sha: string; source: string; sourceLabel: string;
-  user: string; userName: string; createdAt?: string; updatedAt?: string; startedAt?: string; finishedAt?: string; duration?: number; url: string;
-  isRunning: boolean; isFailure: boolean;
-};
-type GLJob = { id: number; name: string; stage: string; status: string; statusLabel: string; duration?: number; url: string; allowFailure: boolean; failureReason: string; isFailure: boolean };
-type GLFile = { oldPath: string; newPath: string; status: string; additions: number; deletions: number };
-type GLMRDetail = { mr: GLMR; description: string; changesCount: string; additions: number; deletions: number; files: GLFile[] };
-export type GitLabView = {
-  settings: { projects: string[]; connection: string };
-  snapshot: { projects: GLProject[]; mrs: GLMR[]; pipelines: GLPipeline[]; fetchedAt?: string | null; busy: boolean; errors: Record<string, string>; error?: string | null };
-  connection: Connection | null; loggedIn: boolean; state: ConnState | null; configured: boolean;
-  baseURL: string; caCert: string; insecure: boolean; callback: string; scopes: string; applicationsURL: string; tokenURL: string;
-  /** 讀寫組織設定(核心)的錯誤;網址與追蹤的專案是組織的設定,token、CA 憑證檔、不驗證憑證留在這台 */
-  settingsError?: string;
-  /** omixor server:組織的憑證狀態與我能不能改組織設定(console 沒有這兩個欄位) */
-  orgCredential?: OrgCredential; canEdit?: boolean;
-};
 
 export const statusLabel = (s?: string) => (s ? glStatusLabel(s) : "沒有 pipeline");
 export function statusIcon(s?: string, allowFailure?: boolean): [string, string] {
@@ -83,13 +50,13 @@ export function PipelineDetail({ p, projectName }: { p: GLPipeline; projectName:
   const [log, setLog] = useState<string>();
   const [logError, setLogError] = useState<string>();
   useEffect(() => {
-    action<{ jobs: GLJob[]; stages: string[] }>("gitlab_jobs", { project: p.project, pipeline: p.id })
-      .then((r) => { setJobs(r?.jobs ?? []); setStages(r?.stages ?? []); setError(undefined); })
+    gitlabJobs(p.project, p.id)
+      .then((r) => { setJobs(r.jobs); setStages(r.stages); setError(undefined); })
       .catch((e) => setError(`讀不到 jobs:${err(e)}`));
   }, [p.project, p.id]);
   const loadLog = (id: number) => {
     setLogJob(id); setLog(undefined); setLogError(undefined);
-    action<{ tail: string }>("gitlab_job_log", { project: p.project, job: id, lines: 150 })
+    gitlabJobLog(p.project, id, 150)
       .then((x) => setLog(x?.tail ?? ""))
       .catch((e) => setLogError(`讀不到紀錄:${err(e)}`));
   };
@@ -147,7 +114,7 @@ export function MRDetail({ m }: { m: GLMR }) {
   const [detail, setDetail] = useState<GLMRDetail>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    action<GLMRDetail>("gitlab_mr", { project: m.project, iid: m.iid }).then(setDetail).catch((e) => setError(`讀不到 MR:${err(e)}`));
+    gitlabMR(m.project, m.iid).then(setDetail).catch((e) => setError(`讀不到 MR:${err(e)}`));
   }, [m.project, m.iid]);
   const mr = detail?.mr ?? m;
   const [icon, c] = statusIcon(mr.pipeline?.status);

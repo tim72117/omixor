@@ -4,6 +4,9 @@
 /** 後端的閘門:同一個組織兩次匯入至少隔這麼久(core/modules/jira/import.go 的 gapBetweenImports),畫面等一下再呼叫下一頁 */
 export const GAP_MS = 10_500;
 
+/** 組織憑證的種類(核心 orgcreds 的 kind) */
+export const JIRA_CRED_KIND = "jira";
+
 export type JiraView = {
   configured: boolean; baseURL?: string; email?: string; auth?: string; cloud?: boolean; loggedIn?: boolean;
   account?: string | null; error?: string | null; canEdit?: boolean;

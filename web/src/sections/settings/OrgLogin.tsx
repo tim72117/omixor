@@ -2,10 +2,11 @@
 // 組織自己註冊的應用程式(client id、secret,write-only)→ 整頁導去平台授權 → 回來後按「完成連線」才換權杖、取代目前的憑證。
 // 貼 token / 金鑰的做法照舊(OrgCredentialForm)。權杖與 client secret 都不會到畫面上。
 import { useState } from "react";
-import { action, useRun } from "../../api";
+import { useRun } from "../../api";
 import { Banner } from "../../components/Callout";
 import { useConfirm } from "../../components/Confirm";
-import { appCredentialJSON, appKind, authorizeURL, CONNECT_PLATFORM, connectParam, connectResultText, type ConnectKind, type ConnectView } from "../../server/connect";
+import { appCredentialJSON, appKind, authorizeURL, CONNECT_PLATFORM, connectParam, connectResultText, finishConnect, startConnect, type ConnectKind, type ConnectView } from "../../server/connect";
+import { deleteCredential, setCredential } from "../../server/credentials";
 import { Row } from "./form";
 import { useConnectFlow } from "./useConnectFlow";
 import css from "./settings.module.css";
@@ -21,7 +22,7 @@ type Props = { kind: ConnectKind; connect: ConnectView; canEdit?: boolean; gitla
 export function OrgLogin({ kind, connect, canEdit, gitlabBase }: Props) {
   const platform = CONNECT_PLATFORM[kind];
   const flow = useConnectFlow({
-    param: connectParam(kind), start: "org_connect_start", finish: "org_connect_finish", args: { kind },
+    param: connectParam(kind), start: () => startConnect(kind), finish: () => finishConnect(kind),
     checkURL: (url) => authorizeURL(kind, url, gitlabBase),
   });
   const { login, appCredential: app } = connect;
@@ -66,14 +67,14 @@ function AppCredential({ kind, account }: { kind: ConnectKind; account?: string 
     const serviceAccountJson = appCredentialJSON(kind, clientId, clientSecret, baseUrl);
     setClientSecret(""); // 送出就清掉,不留在畫面狀態
     void run(async () => {
-      await action("org_credential_set", { kind: appKind(kind), serviceAccountJson });
+      await setCredential(appKind(kind), { serviceAccountJson });
       setClientId("");
     });
   };
   const remove = () => ask({
     title: `移除 ${CONNECT_PLATFORM[kind]} 應用程式?`,
     message: "移除後不能再登入授權,已授權的連線在權杖過期後會失效。要中斷連線請先移除上面的憑證。",
-    buttons: [{ label: "移除", danger: true, onClick: () => void run(() => action("org_credential_delete", { kind: appKind(kind) })) }],
+    buttons: [{ label: "移除", danger: true, onClick: () => void run(() => deleteCredential(appKind(kind))) }],
   });
   return (
     <Row label="登入用的應用程式" sub={account ?? "還沒設定"} alignTop>

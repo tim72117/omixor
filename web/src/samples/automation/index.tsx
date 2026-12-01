@@ -1,6 +1,6 @@
 // AI 自動化的範例分頁:待核准、自動化流程、執行紀錄、成效,以及頁首的標示。復原方式見 ../README.md。
 import { useEffect, useMemo, useState } from "react";
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { AIBadge } from "../../components/Badge";
 import { ErrorText } from "../../components/ErrorText";
 import { Pill } from "../../components/Pill";

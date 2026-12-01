@@ -1,7 +1,8 @@
 // 設定 › AI 治理:稽核紀錄(Swift 的 SettingsAIGovernancePane;等待核准的入口是範例資料,在 samples/settings/AiApprovals.tsx)
+// 沒有後端(伺服器的能力清單沒有 settings.ai)。原本在 sections/settings/SettingsAI.tsx。
 // 總開關、自主上限、預算、工具與指令限制、核准規則還沒有後端實作,不放只存在畫面上的開關(做了才加回來)。
 import { useState } from "react";
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { ActorAvatar } from "../../components/Avatar";
 import { AIBadge } from "../../components/Badge";
 import { Icon } from "../../components/Icon";
@@ -9,8 +10,8 @@ import { Segmented } from "../../components/Segmented";
 import { useDirectory } from "../../lib/directory";
 import { arr, type ActivityItem } from "../../models";
 import { SECTIONS } from "../../types";
-import { Form, Row, Section } from "./form";
-import css from "./settings.module.css";
+import { Form, Row, Section } from "../../sections/settings/form";
+import css from "../../sections/settings/settings.module.css";
 
 export function SettingsAI() {
   const [actRaw] = useView<ActivityItem[]>("activity");

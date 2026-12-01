@@ -1,6 +1,8 @@
 // Issue 的建立與編輯表單:所屬倉庫、所屬專案、版本衝突處理(編輯時記住讀到的 version,送出帶回去)。
 import { useEffect, useState } from "react";
-import { tool, useView } from "../../api";
+import { useQuery } from "../../api";
+import { createIssue } from "../../server/issues";
+import { issueReposQuery } from "../../server/issueRepos";
 import { Banner } from "../../components/Callout";
 import { MdTextarea } from "../../components/MdTextarea";
 import { SIcon } from "../../components/SIcon";
@@ -18,11 +20,10 @@ import { ModalTitle } from "../../components/Modal";
 // 所屬倉庫(repo):owner/name(GitHub)或 group/sub/project(GitLab),可加 github:、gitlab: 前綴;"" = 未標記。
 // 格式同核心 model.CleanRepo(只允許英數與 - _ . / :,最長 200);存的時候核心會再檢查一次
 export const REPO_RE = /^[A-Za-z0-9._/:-]{0,200}$/;
-type IssueRepos = { github: string[]; gitlab: string[]; used: string[] };
 
 /** 候選倉庫:GitHub 追蹤的 repos、GitLab 追蹤的專案(加 gitlab: 前綴)、其他 Issue 用過的(去重,不分大小寫與前綴) */
 function useRepoOptions(): { label: string; options: string[] }[] {
-  const [v] = useView<IssueRepos>("issue_repos", ["github", "gitlab", "issues"]);
+  const { data: v } = useQuery(issueReposQuery, { topics: ["github", "gitlab", "issues"] });
   const seen = new Set<string>();
   const take = (l: string[] | undefined) => (l ?? []).filter((r) => {
     if (!r || seen.has(repoKey(r))) return false;
@@ -102,7 +103,7 @@ export function IssueEditForm({ issue, onClose, onSaved }: { issue: Issue; onClo
     setBusy(true); setError(undefined);
     try {
       const r = await updateIssue(base, changes);
-      onSaved?.(r);
+      if (r) onSaved?.(r);
       onClose();
     } catch (e: any) {
       if (isVersionConflict(e)) { setConflict({ latest: conflictCurrent(e) }); setMerged(undefined); }
@@ -180,9 +181,8 @@ export function NewIssue({ onDone, defaultProject = "" }: { onDone: (id?: string
   const [error, setError] = useState<string>();
   const create = async () => {
     try {
-      const r: any = await tool("issue_create", { return: "full", title: title.trim(), body, priority, labels: splitLabels(labels), ...(repo.trim() ? { repo: repo.trim() } : {}), ...(project ? { project } : {}) });
-      const o = typeof r === "string" ? (() => { try { return JSON.parse(r); } catch { return undefined; } })() : r;
-      onDone(o?.id);
+      const r = await createIssue({ title: title.trim(), body, priority, labels: splitLabels(labels), ...(repo.trim() ? { repo: repo.trim() } : {}), ...(project ? { project } : {}) });
+      onDone(r.id);
     } catch (e: any) { setError(String(e?.message ?? e)); }
   };
   return (

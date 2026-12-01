@@ -2,7 +2,7 @@
 // 依等級堆疊的量體直方圖、可展開的日誌列,以及「即時追蹤」(Swift 的 MonLogsTab)
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { iconButtonClass } from "../../components/IconButton";

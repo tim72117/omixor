@@ -1,12 +1,12 @@
-// 共用的 view 快取(api.ts 的 useView / useActionQuery 用;不依賴 React 與瀏覽器,測試在 contract/viewStore.test.ts)。
+// 共用的查詢快取(api.ts 的 useQuery 用;不依賴 React 與瀏覽器,測試在 contract/viewStore.test.ts)。
 //
-// 每個 key(view 名稱,或 action 名稱 + 參數)一筆:{data, error, loading, status}。
+// 每個 key(查詢名稱,加上參數)一筆:{data, error, loading, status}。
 //   - 同一個 key 不論幾個元件在看,只發一個請求(進行中的請求共用、讀到的結果共用)。
 //   - SSE 通知(notify)只讓「有人在看」的 key 重讀;沒人看的整筆丟掉,下次有人訂閱才重讀。
 //     看不到的資料(例如被移出受限專案)不能留在快取裡,所以:
 //       * 伺服器拒絕讀取(isRefused:401 / 403 / 404 / 410)時丟掉手上的資料
 //       * 沒人看的筆數不保留錯誤,也不保留「已知過時」的資料;沒有任何主題能讓它失效的不快取
-//   - 一個 key 的 load 只能讀那個 key 的資料(lib/queries.ts 保證):不能跟著元件目前的參數走。
+//   - 一個 key 的 load 只能讀那個 key 的資料(server/query.ts 保證):不能跟著元件目前的參數走。
 //   - 晚回來的舊請求丟掉(每個 key 一個序號)。
 //   - 通知在 debounceMs 內合併成一次重讀;訂閱者給 throttleMs 時,兩次重讀至少隔這麼久(取所有訂閱者裡最小的)。
 
@@ -98,7 +98,7 @@ export class ViewStore {
 
   /**
    * 訂閱一個 key;快取裡沒有(或上次失敗)時才讀。回傳取消訂閱。
-   * load 只在建立這筆時記下,所以必須只由 key 決定(見 lib/queries.ts),ownTopics 是 key 自己的主題(view 名稱;action 查詢沒有)。
+   * load 只在建立這筆時記下,所以必須只由 key 決定(見 server/query.ts),ownTopics 是 key 自己的主題(查詢名稱;有參數的查詢沒有)。
    */
   subscribe(key: string, load: () => Promise<LoadResult>, ownTopics: string[], opts: SubscribeOptions, onChange: () => void): () => void {
     const e = this.entry(key, load, ownTopics);

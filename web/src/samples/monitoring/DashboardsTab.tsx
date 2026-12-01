@@ -1,7 +1,7 @@
 // 儀表板分頁:選一個儀表板,畫出所有面板;依全域時間範圍裁切,滑鼠移上去看數值(Swift 的 MonDashboardsTab)
 import { useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { cardClass } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";

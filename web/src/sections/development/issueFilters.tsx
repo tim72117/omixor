@@ -1,5 +1,5 @@
 // 看板與 Issue 分頁共用的 Issue 篩選:狀態放在 DevelopmentView(DevModel.issueFilters),切換分頁時保留。
-// 篩選規則都在核心(issue_query / issue_board 的參數),這裡只負責 FilterBar 的膠囊定義。
+// 篩選規則都在核心(searchIssues / issueBoard 的參數),這裡只負責 FilterBar 的膠囊定義。
 import type { FilterDef, FilterOption } from "../../components/FilterBar";
 import type { Project } from "../../models";
 import { NO_REPO, repoKey } from "./devShared";

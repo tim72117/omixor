@@ -2,15 +2,11 @@
 // 移除:刪掉 modules/jira/ 整個資料夾,不用改其他檔案(開發進度的分頁自己少一個)。
 import { lazy } from "react";
 import type { WebPlugin } from "../registry.ts";
-import { credentialMethod } from "./model.ts";
-import { JIRA_CRED_KIND, JIRA_WRITES, jiraTool, jiraView } from "./server.ts";
+import { credentialMethod, JIRA_CRED_KIND } from "./model.ts";
 
 const plugin: WebPlugin = {
   id: "jira",
   moduleId: "jira",
-  views: { jira: (call) => jiraView(call) },
-  actions: Object.fromEntries(["jira_setup", "jira_projects", "jira_import"].map((name) => [name, (args, call) => jiraTool(call, name, args)])),
-  writes: JIRA_WRITES,
   credentialKinds: [{
     kind: JIRA_CRED_KIND, label: "Jira", method: "pat", methodOf: credentialMethod,
     inputLabel: "Jira API token(Cloud 寫「email:token」)或個人存取權杖",

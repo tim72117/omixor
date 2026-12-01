@@ -2,11 +2,12 @@
 // 待核准、自動化流程、執行紀錄、成效是範例資料,在 samples/automation/。
 import { useEffect, useMemo } from "react";
 import { useRouteChoice, useRouteParam } from "../../lib/nav";
-import { useView } from "../../api";
+import { useQuery } from "../../api";
+import { agentsQuery } from "../../server/agents";
 import { PageHeader } from "../../components/PageHeader";
 import { Segmented } from "../../components/Segmented";
 import { ViewState } from "../../components/ViewState";
-import { arr, type AgentsView } from "../../models";
+import { arr } from "../../models";
 import type { SectionProps } from "../index";
 import { AutoAgents } from "./AutoAgents";
 import { AutoChain } from "./AutoChain";
@@ -25,7 +26,7 @@ import { automationFeatureKey, automationTabs, isPluginTab } from "./tabs";
 type Tab = string;
 
 export default function AutomationView({ focusId, clearFocus }: SectionProps) {
-  const agentsView = useView<AgentsView>("agents", ["orgs"]);
+  const agentsView = useQuery(agentsQuery, { topics: ["orgs"] });
   const [agents, agentsErr] = agentsView;
   const data: AutoData = useMemo(() => ({
     agents: agents && Array.isArray(agents.agents) ? { agents: agents.agents, tasks: arr(agents.tasks), canEdit: agents.canEdit } : undefined,

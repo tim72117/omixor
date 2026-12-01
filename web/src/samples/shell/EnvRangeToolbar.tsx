@@ -1,5 +1,5 @@
 // 工具列的環境與時間範圍選擇(原本在 App.tsx):只有範例畫面讀這兩個值(view nav 的 env、timeRange)。復原方式見 ../README.md。
-import { action, useView } from "../../api";
+import { action, useView } from "../sampleStubs";
 import { Segmented } from "../../components/Segmented";
 import type { Nav } from "../../types";
 

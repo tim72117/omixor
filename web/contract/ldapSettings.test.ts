@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../src/lib/http.ts";
 import { ldapDisableRequest, ldapDraft, ldapReauthReady, ldapRequest, ldapSaveRequest, ldapWarnings, needsBindPassword, parseAdmins } from "../src/sections/settings/ldapForm.ts";
-import type { LdapSettingsView } from "../src/server/admin.ts";
+import { ldapSettings, saveLdapSettings, testLdapLogin, type LdapSettingsView } from "../src/server/admin.ts";
 import { make, statusOf } from "./serverHarness.ts";
 
 const LDAP = "/api/admin/auth/ldap";
@@ -20,19 +20,21 @@ const VIEW: LdapSettingsView = {
 
 test("讀取、測試不是寫入,儲存是;只送需要的欄位;沒提供(404)當作沒有、其他錯誤照丟", async () => {
   const a = make("b", { [LDAP]: VIEW, [`${LDAP}/test`]: { ok: true } });
-  assert.deepEqual(await a.adapter.get("/api/view/admin_ldap"), VIEW);
+  assert.deepEqual(await ldapSettings(), VIEW);
   const args = { config: { enabled: true }, bindPassword: "p", testUsername: "u", testPassword: "t", currentUsername: "me", currentPassword: "mine", junk: 1 };
   // 自己的密碼只有儲存才送
   const body = '{"config":{"enabled":true},"bindPassword":"p","testUsername":"u","testPassword":"t"}';
   const saved = body.slice(0, -1) + ',"currentUsername":"me","currentPassword":"mine"}';
-  assert.equal((await a.adapter.post("/api/action/ldap_settings_test", args)).write, false);
-  assert.equal((await a.adapter.post("/api/action/ldap_settings_save", args)).write, true);
+  await testLdapLogin(args);
+  assert.equal(a.writes(), 0);
+  await saveLdapSettings(args);
+  assert.equal(a.writes(), 1);
   assert.ok(a.calls.includes(`POST ${LDAP}/test ${body}`), a.calls.join("\n"));
   assert.ok(a.calls.includes(`POST ${LDAP} ${saved}`), a.calls.join("\n"));
-  const none = make("b", { [LDAP]: new ApiError("這台伺服器沒有提供 LDAP 設定", 404) });
-  assert.equal(await none.adapter.get("/api/view/admin_ldap"), null);
-  const denied = make("b", { [LDAP]: new ApiError("網頁版的登入不能做這個操作", 403) });
-  assert.equal(await statusOf(denied.adapter.get("/api/view/admin_ldap")), 403);
+  make("b", { [LDAP]: new ApiError("這台伺服器沒有提供 LDAP 設定", 404) });
+  assert.equal(await ldapSettings(), null);
+  make("b", { [LDAP]: new ApiError("網頁版的登入不能做這個操作", 403) });
+  assert.equal(await statusOf(ldapSettings()), 403);
 });
 
 test("表單:密碼欄一開始是空的;送出只帶目前方式的欄位", () => {

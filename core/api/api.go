@@ -60,6 +60,7 @@
 //
 //	GET  /api/orgs/{org}/agents                虛擬角色(成員;角色憑證只看到自己)
 //	POST /api/orgs/{org}/agents                {id?, name, role, instructions, active, symbol, color, docAccess, routines} 新增或修改(組織管理員;沒給 active 視為 true)
+//	                                           baseRevision?(GET 回應每個角色的 revision)= 樂觀鎖:別人改過或刪掉 409 {error, code: agentChanged, current?};不帶 = 無鎖覆蓋
 //	GET  /api/orgs/{org}/agents/{id}
 //	POST /api/orgs/{org}/agents/{id}/delete    {transferTo?} 刪除(組織管理員)。名下有任務(任何狀態)時 409 {error, code: agentHasTasks, agent, taskCounts(各狀態筆數), total}:
 //	                                           要帶 transferTo(目標角色)才會在同一個交易裡轉移任務(進行中的退回待領取、憑證作廢)、Issue 指派改給目標、組織鏈與頻道成員拿掉、再刪角色;不能轉給自己或停用的角色

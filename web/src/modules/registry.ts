@@ -1,10 +1,9 @@
 // 前端的 plugin 登錄:每個選用功能(plugin)放在 modules/<id>/ 一個資料夾,index.ts 預設匯出一個 WebPlugin。
 // 資料夾刪掉 = 功能完全移除,不用改其他檔案;後端沒有對應的模組(hasModule)時,畫面自己把它藏起來、也不會去讀資料。
+// 讀寫後端的函式在各 plugin 的 api.ts(寫法同 server/*.ts),這裡只登記畫面上要掛的東西。
 // 這個檔案不依賴 Vite 與 React 的執行期(contract 測試在 node 跑):清單由 setPlugins 給,
 // 正式畫面在 registry.glob.ts 用 import.meta.glob 掃資料夾後呼叫(測試改塞假 plugin)。
 import type { ComponentType, LazyExoticComponent } from "react";
-import type { Call } from "../server/adapter.ts";
-import type { Args } from "../server/args.ts";
 
 /** plugin 在某頁面加的分頁。component 要用 React.lazy,沒掛上的 plugin 不會下載它的程式 */
 export type PluginTab = {
@@ -18,7 +17,7 @@ export type PluginTab = {
   component: ComponentType | LazyExoticComponent<ComponentType>;
 };
 
-/** plugin 擁有的組織憑證種類(核心 orgcreds 登記的 kind):通用的憑證卡片(OrgCredentialForm)與 org_credential_* 動作用它決定標籤、method 與輸入欄位 */
+/** plugin 擁有的組織憑證種類(核心 orgcreds 登記的 kind):通用的憑證卡片(OrgCredentialForm)與 server/credentials.ts 的寫入用它決定標籤、method 與輸入欄位 */
 export type CredentialKindSpec = {
   /** 核心登記的 kind(例如 visitors) */
   kind: string;
@@ -42,14 +41,8 @@ export type PluginToolbarItem = ComponentType | LazyExoticComponent<ComponentTyp
 export type WebPlugin = {
   /** plugin 的名稱(同資料夾名) */
   id: string;
-  /** 後端的模組 id(GET /api/modules、view system 的 modules;features.ts 的 hasModule) */
+  /** 後端的模組 id(GET /api/modules、功能開關的 modules;features.ts 的 hasModule) */
   moduleId: string;
-  /** 讀取:view 名稱 → 轉成核心 API(只給 omixor server 的 adapter 用) */
-  views?: Record<string, (call: Call) => Promise<unknown>>;
-  /** 動作或 tool 名稱 → 轉成核心 API */
-  actions?: Record<string, (args: Args, call: Call) => Promise<unknown>>;
-  /** 會改資料的 action 名稱(做完畫面要重讀;意思同 adapter.ts 的 WRITES,讀取的不能列) */
-  writes?: string[];
   tabs?: PluginTab[];
   /** 標題列右側加的小元件(例如按鈕)。要用 React.lazy;元件自己決定要不要顯示(例如後端沒有功能時回 null) */
   toolbar?: PluginToolbarItem[];
@@ -59,7 +52,7 @@ export type WebPlugin = {
 
 let plugins: WebPlugin[] = [];
 
-/** 換掉登錄的 plugin(id、view、action 名稱、分頁 key 不可重複,重複就丟錯,不默默覆蓋) */
+/** 換掉登錄的 plugin(id、分頁 key、憑證種類不可重複,重複就丟錯,不默默覆蓋) */
 export function setPlugins(list: WebPlugin[]) {
   const seen = new Map<string, Set<string>>();
   const claim = (kind: string, name: string, owner: string) => {
@@ -69,8 +62,6 @@ export function setPlugins(list: WebPlugin[]) {
   };
   for (const p of list) {
     claim("id", p.id, p.id);
-    Object.keys(p.views ?? {}).forEach((n) => claim("view", n, p.id));
-    Object.keys(p.actions ?? {}).forEach((n) => claim("action", n, p.id));
     (p.tabs ?? []).forEach((t) => claim("tab", t.key, p.id));
     (p.credentialKinds ?? []).forEach((c) => claim("credentialKind", c.kind, p.id));
   }
@@ -78,12 +69,6 @@ export function setPlugins(list: WebPlugin[]) {
 }
 
 export const hasPlugin = (id: string) => plugins.some((p) => p.id === id);
-
-const merged = <T,>(pick: (p: WebPlugin) => Record<string, T> | undefined): Record<string, T> => Object.assign({}, ...plugins.map((p) => pick(p) ?? {}));
-
-export const pluginViews = () => merged((p) => p.views);
-export const pluginActions = () => merged((p) => p.actions);
-export const pluginWrites = (): string[] => plugins.flatMap((p) => p.writes ?? []);
 
 /** plugin 登記的憑證種類(沒有 = undefined) */
 export const pluginCredentialKind = (kind: string): CredentialKindSpec | undefined => plugins.flatMap((p) => p.credentialKinds ?? []).find((c) => c.kind === kind);

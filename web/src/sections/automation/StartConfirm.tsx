@@ -1,7 +1,7 @@
 // 網頁「開始」的確認框:把會進到執行裡的任務、相關內容與角色定義整份列出來(可捲動,不截斷)。
 // 送出的指令帶著畫面上這一份的 digest;之後改過,server 或那台電腦會擋下來。
 import { useEffect, useState } from "react";
-import { action } from "../../api";
+import { runnerSettings, taskPreview } from "../../server/runners";
 import { ErrorText } from "../../components/ErrorText";
 import { Modal } from "../../components/Modal";
 import type { RunnerSettingsView, TaskPreview } from "../../models";
@@ -19,7 +19,7 @@ export function StartConfirm({ runnerId, runnerName, taskId, reason, onClose, on
   const [error, setError] = useState<string>();
   useEffect(() => {
     let live = true;
-    Promise.all([action<TaskPreview>("runner_task_preview", { taskId }), action<RunnerSettingsView>("runner_settings", { runner: runnerId })])
+    Promise.all([taskPreview(taskId), runnerSettings(runnerId)])
       .then(([preview, settings]) => live && setLoaded({ preview, settings }))
       .catch((e) => live && setError(String(e?.message ?? e)));
     return () => { live = false; };

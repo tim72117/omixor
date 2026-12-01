@@ -1,7 +1,9 @@
 // 文件櫃:依這個組織自訂的文件櫃結構(區塊/頁籤)放純文字文件;每個位置標出哪些角色可以讀寫(Swift 的 CabinetView)。
-// 專案:左上切換「未分專案」(原本的組織文件櫃)或組織的某個專案,每個專案各自一份結構與文件(cabinet_query);文件可以搬到別的專案
+// 專案:左上切換「未分專案」(原本的組織文件櫃)或組織的某個專案,每個專案各自一份結構與文件(server/cabinet.ts);文件可以搬到別的專案
 import { useEffect, useState } from "react";
-import { action, tool, useActionQuery, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { agentsQuery } from "../../server/agents";
+import { createDoc, deleteDoc, docTemplate, getDoc, projectCabinetQuery, updateDoc } from "../../server/cabinet";
 import { AgentAvatar, AuthorIcon } from "../../components/Avatar";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { EmptyState } from "../../components/EmptyState";
@@ -15,10 +17,12 @@ import { SearchField } from "../../components/SearchField";
 import { useDirectory } from "../../lib/directory";
 import type { DocPageTemplate } from "../../lib/docPage";
 import { useStored } from "../../lib/hooks";
-import { DOC_ACCESS_LABEL, agentAccess, tabTitle, type Agent, type AgentsView, type CabinetDoc, type CabinetQuery, type CabinetSection, type DocAccess, type Project } from "../../models";
+import { DOC_ACCESS_LABEL, agentAccess, tabTitle, type Agent, type CabinetDoc, type CabinetSection, type DocAccess, type Project } from "../../models";
 import { relative } from "../../lib/format";
 import type { SectionProps } from "../index";
+import { useIsOrgAdmin } from "../development/issueApi";
 import { CabinetLayoutEditor } from "./CabinetLayoutEditor";
+import { layoutHint } from "./layoutSource";
 import { DocFrame } from "./DocFrame";
 import { ProjectBar, projectLabel } from "./ProjectBar";
 import css from "./cabinet.module.css";
@@ -26,8 +30,8 @@ import css from "./cabinet.module.css";
 export default function CabinetView({ focusId, clearFocus }: SectionProps) {
   // 選的專案(空字串 = 未分專案);記在瀏覽器,換組織後專案不存在就回到未分專案
   const [project, setProject] = useStored<string>("omixor.cabinet.project", "");
-  const [data, err] = useActionQuery<CabinetQuery>("cabinet_query", { project }, ["cabinet", "orgs"]);
-  const [agentsView] = useView<AgentsView>("agents", ["orgs"]);
+  const { data, error: err } = useQuery(projectCabinetQuery(project), { topics: ["cabinet", "orgs"] });
+  const { data: agentsView } = useQuery(agentsQuery, { topics: ["orgs"] });
   const layout = Array.isArray(data?.layout) ? data!.layout : [];
   const docs = Array.isArray(data?.docs) ? data!.docs : [];
   const projects: Project[] = Array.isArray(data?.projects) ? data!.projects : [];
@@ -41,6 +45,7 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [editingLayout, setEditingLayout] = useState(false);
+  const canEditLayout = useIsOrgAdmin(); // 存結構要組織管理員(核心判斷),按鈕只給管理員
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const section = layout.find((s) => s.id === node) ?? layout.find((s) => s.tabs.some((t) => t.path === node));
@@ -62,7 +67,7 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
     const id = focusId;
     clearFocus();
     if (docs.some((x) => x.id.toLowerCase() === id.toLowerCase())) { setPending(id); return; }
-    action<CabinetDoc | null>("cabinet_doc_get", { id }).then((d) => {
+    getDoc(id).then((d) => {
       if (!d) return;
       setProject(d.project ?? "");
       setPending(d.id);
@@ -129,9 +134,9 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
             );
           })}
         </div>
-        <div className={css.navFoot}>
+        {canEditLayout && <div className={css.navFoot}>
           <button className="btn link" onClick={() => setEditingLayout(true)}><Icon name="slider.horizontal.3" size={12} />編輯結構</button>
-        </div>
+        </div>}
       </div>
       <div className={"split-list " + css.docs}>
         <div className={"col gap8 " + css.docsHead}>
@@ -159,7 +164,7 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
       <div className="split-detail">
         {sel ? <DocDetail key={sel.id} doc={sel} layout={layout} projects={projects} version={docs.map((d) => d.updatedAt).sort().at(-1) ?? ""} onDeleted={() => setSelectedDoc(undefined)}
             onMoved={(target, id) => { setSelectedDoc(undefined); if (target !== project) switchProject(target); setPending(id); }} />
-          : <EmptyState title="選一份文件" icon="doc.text" message={`${projectLabel(shown, projects)}的文件櫃依區塊與頁籤分類(左下「編輯結構」可調整)。每個角色可以在「AI 自動化 › 虛擬角色 › 編輯」設定能讀寫哪些區塊。`} />}
+          : <EmptyState title="選一份文件" icon="doc.text" message={`${projectLabel(shown, projects)}的文件櫃依區塊與頁籤分類(${layoutHint(canEditLayout)})。每個角色可以在「AI 自動化 › 虛擬角色 › 編輯」設定能讀寫哪些區塊。`} />}
       </div>
       {creating && section && <NewDocSheet project={shown} projects={projects} section={section} tab={tab} onClose={() => setCreating(false)} onCreated={setSelectedDoc} />}
       {editingLayout && <CabinetLayoutEditor project={shown} projectName={shown ? projectLabel(shown, projects) : undefined} cabinet={data} loadError={err} onClose={() => setEditingLayout(false)} />}
@@ -188,7 +193,7 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
   const [template, setTemplate] = useState<DocPageTemplate | null>(null);
   useEffect(() => {
     let live = true;
-    action<{ template: DocPageTemplate | null }>("cabinet_doc_template", { id: doc.id }).then((r) => live && setTemplate(r?.template ?? null), () => live && setTemplate(null));
+    docTemplate(doc.id).then((r) => live && setTemplate(r?.template ?? null), () => live && setTemplate(null));
     return () => { live = false; };
   }, [doc.id, doc.body, version]);
   const fm = frontMatter(doc.body);
@@ -199,8 +204,8 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
   const [confirmDel, setConfirmDel] = useState(false);
   const [moving, setMoving] = useState(false);
   const { busy, error, run } = useRun();
-  const save = () => run(async () => { await tool("doc_save", { id: doc.id, title, body }); setEditing(false); });
-  const del = () => run(async () => { await action("cabinet_doc_delete", { id: doc.id }); onDeleted(); });
+  const save = () => run(async () => { await updateDoc(doc.id, { title, body }); setEditing(false); });
+  const del = () => run(async () => { await deleteDoc(doc.id); onDeleted(); });
   return (
     <div className={css.doc}>
       <div className="row gap8 wrap">
@@ -255,7 +260,7 @@ function MoveDocSheet({ doc, projects, onClose, onMoved }: { doc: CabinetDoc; pr
   const from = doc.project ?? "";
   const targets = [{ id: "", name: "未分專案" }, ...projects].filter((p) => p.id !== from);
   const [target, setTarget] = useState(targets[0]?.id ?? "");
-  const [cab, cabErr] = useActionQuery<CabinetQuery>("cabinet_query", { project: target }, ["cabinet"]);
+  const { data: cab, error: cabErr } = useQuery(projectCabinetQuery(target), { topics: ["cabinet"] });
   const tl = cab && cab.project === target && Array.isArray(cab.layout) ? cab.layout : undefined;
   // 位置:區塊 id,或「區塊 id\t頁籤網址」
   const [place, setPlace] = useState("");
@@ -269,7 +274,7 @@ function MoveDocSheet({ doc, projects, onClose, onMoved }: { doc: CabinetDoc; pr
   const { busy, error, run } = useRun();
   const move = () => run(async () => {
     const [section, tab] = place.split("\t");
-    await tool("doc_save", { id: doc.id, project: target, section, ...(tab ? { tab } : {}) });
+    await updateDoc(doc.id, { project: target, section, ...(tab ? { tab } : {}) });
     onClose();
     onMoved(target, doc.id);
   });
@@ -291,7 +296,7 @@ function MoveDocSheet({ doc, projects, onClose, onMoved }: { doc: CabinetDoc; pr
               ])}
             </select>
           </label>
-          {tl && tl.length === 0 && <span className={"caption " + css.orange}>這個專案的文件櫃還沒有區塊;先切到那個專案「編輯結構」。</span>}
+          {tl && tl.length === 0 && <span className={"caption " + css.orange}>這個專案的文件櫃還沒有區塊;要先由組織管理員在那個專案「編輯結構」。</span>}
           {cabErr && <ErrorText>{cabErr}</ErrorText>}
         </>
       )}
@@ -309,8 +314,8 @@ function NewDocSheet({ project, projects, section, tab, onClose, onCreated }: { 
   const [body, setBody] = useState("");
   const { busy, error, run } = useRun();
   const create = () => run(async () => {
-    const r = await tool<{ id?: string; doc?: { id?: string } }>("doc_save", { ...(project ? { project } : {}), section: section.id, ...(tab ? { tab: tab.path } : {}), title: title.trim(), body });
-    const id = r?.id ?? r?.doc?.id;
+    const r = await createDoc({ ...(project ? { project } : {}), section: section.id, ...(tab ? { tab: tab.path } : {}), title: title.trim(), body });
+    const id = r?.id;
     if (id) onCreated(id);
     onClose();
   });

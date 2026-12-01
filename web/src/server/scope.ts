@@ -1,5 +1,5 @@
 // 後端有哪些畫面:omixor server 的登入狀態帶 capabilities(server/webauth.go),只有列出來的頁面與分頁有後端,
-// 其他一律不顯示。還沒讀到(登入前)時不擋。不依賴 React(contract/serverAdapter.test.ts)。
+// 其他一律不顯示。還沒讀到(登入前)時不擋。不依賴 React(contract/serverData.test.ts)。
 
 /** devTabs:開發進度的分頁;tabs:其他頁面有後端的分頁(沒列的頁面 = 分頁全部都有) */
 export type Capabilities = { sections: string[]; devTabs: string[]; tabs?: Record<string, string[]> };

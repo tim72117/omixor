@@ -11,7 +11,8 @@ import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { relative } from "../../lib/format";
 import { ITEM_STATUS_LABEL, ITEM_WAIT_LABEL, type IssueItem, type ItemWaitKind } from "../../models";
-import { cancelItem, claimItem, releaseItem, reportBlocked, reportDone, useIssueItems } from "./issueItemsApi";
+import { releaseItem, reportBlocked, reportDone, useIssueItems } from "./issueItemsApi";
+import { cancelItem, claimItem } from "../../server/issues";
 import { blockedByDependency, dependencyOf, evidenceRows, ITEM_STATUS_COLOR, ITEM_STATUS_ICON, itemTerminal, whoName } from "./itemModel";
 import s from "./IssueItems.module.css";
 

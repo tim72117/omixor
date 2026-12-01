@@ -1,6 +1,6 @@
-// view 的標準載入 / 錯誤畫面:搭配 useView / useActionQuery 的回傳值(ViewResult)。
+// view 的標準載入 / 錯誤畫面:搭配 useQuery 的回傳值(ViewResult)。
 //
-//   const v = useView<Incident[]>("incidents");
+//   const v = useQuery(incidentsQuery);
 //   return <ViewState view={v}>{(list) => <IncidentList list={list} />}</ViewState>;
 //
 //   - 還沒有資料也沒有錯誤:轉圈 +「載入中…」(variant="block" 整區置中;"inline" 一行,卡片內用)
@@ -12,7 +12,7 @@ import { ErrorText } from "../ErrorText";
 import { Spinner } from "../Spinner";
 import s from "./ViewState.module.css";
 
-/** useView / useActionQuery 的回傳值(只用到這幾個欄位,也可以自己組) */
+/** useQuery 的回傳值(只用到這幾個欄位,也可以自己組) */
 export type ViewLike<T> = { data: T | undefined; error: string | undefined; reload?: () => void };
 
 export function ViewState<T>({ view, children, variant = "block", what = "資料" }: {

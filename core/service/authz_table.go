@@ -206,7 +206,7 @@ var AuthzOps = []AuthzOp{
 		Routes: []string{"GET /api/orgs/{org}/agents [a]", "GET /api/orgs/{org}/agents/{id} [a]", "GET /api/orgs/{org}/agents/{id}/tools [a]"},
 		Note:   "角色憑證只看得到自己;MCP 的 agents 工具不開給角色端點(agent_context 取代)"},
 	{ID: "agent.save", Group: "角色與任務", Scope: "org", Level: LvOrgAdmin, Agent: AgentNo,
-		Methods: []string{"SaveAgent"}, Tools: []string{"agent_upsert"}, Routes: []string{"POST /api/orgs/{org}/agents [a]"}},
+		Methods: []string{"SaveAgent", "SaveAgentIf"}, Tools: []string{"agent_upsert"}, Routes: []string{"POST /api/orgs/{org}/agents [a]"}},
 	{ID: "agent.delete", Group: "角色與任務", Scope: "org", Level: LvOrgAdmin, Agent: AgentNo,
 		Methods: []string{"DeleteAgent", "DeleteAgentTo"}, Routes: []string{"POST /api/orgs/{org}/agents/{id}/delete [a]"}},
 	{ID: "agent.import", Group: "角色與任務", Scope: "org", Level: LvOrgAdmin, Agent: AgentNo,

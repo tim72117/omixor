@@ -1,12 +1,13 @@
 // 一台 runner 上各角色的自動執行設定(展開在「執行的電腦」那一列下面)。擁有者與組織管理員看得到;
 // 只有擁有者能改自動執行、模型、推論強度、逾時,工作資料夾與 Bash 只能在那台電腦改。修改跟著 runner 下次回報套用。
 import { useEffect, useState } from "react";
-import { action, refreshTopics, useActionQuery, useRun } from "../../api";
+import { refreshTopics, useQuery, useRun } from "../../api";
+import { runnerSettingsQuery, saveRunnerSetting } from "../../server/runners";
 import { ErrorText } from "../../components/ErrorText";
 import { fieldClass } from "../../components/Field";
 import { Modal, ModalTitle } from "../../components/Modal";
 import { Pill } from "../../components/Pill";
-import type { RunnerEditable, RunnerSettingsView } from "../../models";
+import type { RunnerEditable } from "../../models";
 import css from "./automation.module.css";
 import { useAuto } from "./autoShared";
 import {
@@ -17,7 +18,7 @@ import {
 const RELOAD_MS = 5_000;
 
 export function RunnerSettings({ runnerId }: { runnerId: string }) {
-  const [v, err, reload] = useActionQuery<RunnerSettingsView>("runner_settings", { runner: runnerId }, ["runners"]);
+  const { data: v, error: err, reload } = useQuery(runnerSettingsQuery(runnerId), { topics: ["runners"] });
   const agents = useAuto().agents?.agents ?? [];
   const [editing, setEditing] = useState<string>();
   useEffect(() => {
@@ -66,7 +67,7 @@ function SettingSheet({ runnerId, row, onClose }: { runnerId: string; row: Setti
   const localOnly = autoRunNeedsLocal(original);
   const next = timeout === undefined ? undefined : { ...draft, timeoutMinutes: timeout };
   const save = () => next && run(async () => {
-    await action("runner_setting_save", { runner: runnerId, agentId: row.id, ...next, model: next.model.trim(), baseRevision: original.revision });
+    await saveRunnerSetting(runnerId, { agentId: row.id, ...next, model: next.model.trim(), baseRevision: original.revision });
     refreshTopics(["runners"]);
     onClose();
   });

@@ -191,6 +191,12 @@ func newAgentID(name string, taken func(string) bool) string {
 // SaveAgent 新增或整筆修改角色(組織管理員)。id 空白 = 新增,由名稱產生 id;
 // 有給 id 且不存在 = 用這個 id 新增(只能用小寫英文、數字與 -);存在 = 取代(建立時間不變)。
 func (s *Service) SaveAgent(p *model.Principal, org string, in model.Agent) (*model.Agent, error) {
+	return s.SaveAgentIf(p, org, in, "")
+}
+
+// SaveAgentIf 同 SaveAgent,多一個樂觀鎖:baseRevision 不是空字串時,目前的角色必須還是那個版本才存,否則 409(見 agent_revision.go)。
+// 空字串 = 不檢查(MCP、命令列等原本的呼叫端)
+func (s *Service) SaveAgentIf(p *model.Principal, org string, in model.Agent, baseRevision string) (*model.Agent, error) {
 	if err := s.needOrgAdmin(p, org); err != nil {
 		return nil, err
 	}
@@ -272,6 +278,21 @@ func (s *Service) SaveAgent(p *model.Principal, org string, in model.Agent) (*mo
 		})
 	}
 	in.ID = id
+	if baseRevision != "" {
+		var seen *model.Agent
+		if cur != nil {
+			a, err := s.newProjectAccess(p, org)
+			if err != nil {
+				return nil, err
+			}
+			v := a.hideAgentProjects(*cur)
+			seen = &v
+		}
+		if err := checkAgentRevision(id, baseRevision, seen); err != nil {
+			return nil, err
+		}
+		keepRoutineHistory(in.Routines, cur.Routines)
+	}
 	// 專案要存在(在 agents.mu 內檢查,和 DeleteProject 互斥);專案已刪、而目前存的角色本來就有這個 key 的,
 	// 當成殘留直接拿掉(編輯器會把整份 docAccess 送回來,不然角色永遠存不了);新加的 key 指向不存在的專案就拒絕
 	docAccess, had := map[string]string{}, curDocAccess(cur)

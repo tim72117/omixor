@@ -1,12 +1,12 @@
 // 開發 › 看板:依狀態分欄顯示目前組織真的 Issue。分欄、排序、篩選、搜尋的規則只在核心(omixor-core/model 的 issue_query.go):
-// 畫面呼叫 issue_board(後端用核心的 model.BuildIssueBoard 處理快取的 Issue),只負責顯示;改狀態走 issue_update。
+// 畫面讀 server/issues.ts 的看板(核心的 model.BuildIssueBoard),只負責顯示;改狀態走 editIssue。
 //   待處理 = open 且沒指派角色;進行中 = open 且指派給角色;已完成 = closed(每欄依優先度 → 最近更新 → 編號)
 // 拖曳:欄的 dropStatus 和 Issue 現在的 status 不同才送修改(拖到「已完成」= 關閉,從「已完成」拖出 = 重新打開);
 // 待處理 ↔ 進行中 狀態相同(要改指派,會牽動角色的任務),看板上不做,請到 Issue 分頁改。
 // 拖曳游標:能放的欄 dropEffect = move 並高亮;不能放的欄(原欄、待處理 ↔ 進行中)dropEffect = none(禁止游標、瀏覽器不觸發 drop),
 // 待處理 ↔ 進行中 另外在欄內顯示一行提示。dragover 時讀不到 dataTransfer 的資料,所以 dragstart 時把 Issue 記在 dragging。
 import { useState } from "react";
-import { useActionQuery, useDebounced } from "../../api";
+import { useDebounced, useQuery } from "../../api";
 import { EmptyState } from "../../components/EmptyState";
 import { useContextMenu } from "../../components/Menu";
 import { Pill } from "../../components/Pill";
@@ -15,7 +15,6 @@ import { useAct } from "../../components/Toast";
 import { copyText } from "../../lib/clipboard";
 import { color } from "../../lib/color";
 import { useOmixor } from "../../lib/directory";
-import { useList } from "../../lib/hooks";
 import { boardDropStatus } from "../../models";
 import s from "./DevBoardTab.module.css";
 import { usedRepos, useDev } from "./devShared";
@@ -23,16 +22,11 @@ import { PRIORITY, showPriorityPill, type Issue } from "./DevIssuesTab";
 import { IssueHelpPill } from "./IssueHelp";
 import { issueKey, PROJECT_ALL } from "./issueModel";
 import { updateIssue, useProjects } from "./issueApi";
+import { issueBoardQuery, issuesQuery, type BoardColumn } from "../../server/issues";
 import { issueFilterDefs } from "./issueFilters";
 import { FilterBar } from "../../components/FilterBar";
 import { cardTitleClass } from "../../components/Card";
 import { layoutClass } from "../../components/Layout";
-
-export type BoardColumnKey = "todo" | "doing" | "done";
-/** issue_board 回傳的一欄(同核心的 model.BoardColumn) */
-export type BoardColumn = { key: BoardColumnKey; title: string; dropStatus: "open" | "closed" | null; issues: Issue[] };
-/** issue_board 的回應(同核心 GET /api/orgs/{org}/issues/board 的 model.IssueBoard) */
-export type IssueBoard = { columns: BoardColumn[]; labels: string[]; total: number; matched: number };
 
 // 各欄的顯示(圖示、顏色、說明);欄的順序、標題、內容都照後端回傳
 const COLUMN_LOOK: Record<string, { icon: string; color: string; help: string }> = {
@@ -50,10 +44,10 @@ export function DevBoardTab() {
   const f = dev.issueFilters, set = dev.setIssueFilters;
   const { query, label, priority, repo, project } = f; // repo:"" 全部、NO_REPO 未標記(比對規則在核心的 model.RepoMatch);project:"" 全部、"-" 只組織層級、PRJ-n
   const projects = useProjects();
-  const [issues] = useList<Issue>("issues"); // 全部(倉庫選單用,同 Issue 分頁);看板本身照 issue_board 的結果
+  const issues = useQuery(issuesQuery).data ?? []; // 全部(倉庫選單用,同 Issue 分頁);看板本身照 issueBoard 的結果
   const q = useDebounced(query, 250);
-  const [board, err] = useActionQuery<IssueBoard>("issue_board", { q, label, priority, repo, project }, ["issues"]);
-  // 分欄、篩選都以後端 issue_board 回傳的為準(已依 project 篩),畫面不再自己篩
+  const { data: board, error: err } = useQuery(issueBoardQuery({ q, label, priority, repo, project }), { topics: ["issues"] });
+  // 分欄、篩選都以後端回傳的看板為準(已依 project 篩),畫面不再自己篩
   const columns = board?.columns ?? [];
   const [targeted, setTargeted] = useState<string>();
   /** 拖曳中的 Issue(dragstart 記下、dragend 清掉)與它原本的欄 */

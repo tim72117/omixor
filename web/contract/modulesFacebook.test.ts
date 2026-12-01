@@ -1,16 +1,18 @@
-// plugin facebook(src/modules/facebook):view / action → 核心 REST 的轉換、發佈一定帶 confirm、憑證種類(通用憑證卡片的 method 與欄位)、
-// plugin 移除時分頁與動作都消失、AI 自動化頁的分頁清單(沒有 plugin 時其他分頁照舊)、畫面用的純函式
+// plugin facebook(src/modules/facebook):api.ts → 核心 REST、發佈一定帶 confirm、憑證種類(通用憑證卡片的 method 與欄位)、
+// plugin 移除時分頁與憑證種類都消失、AI 自動化頁的分頁清單(沒有 plugin 時其他分頁照舊)、畫面用的純函式
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { make, statusOf } from "./serverHarness.ts";
 import facebook from "../src/modules/facebook/index.ts";
-import { FB_WRITES } from "../src/modules/facebook/server.ts";
+import {
+  cancelScheduled, deleteDraft, facebookView, fbDrafts, fbInsights, fbPages, fbPosts, fbScheduled, finishFacebookConnect, publishDraft, resolveDraft, saveDraft, saveFacebookSettings, startFacebookConnect,
+} from "../src/modules/facebook/api.ts";
 import { fromDraft, loaded, syncDraft } from "../src/modules/facebook/draftSync.ts";
 import {
   attachmentId, connectErrorText, metaDialogUrl, draftTitle, freshNotice, isoToLocalInput, localInputToIso, metricStatusLabel, metricValue, scheduleProblem, resolveDialog, scheduleDue, unlinkedSchedule, MAX_LEAD_MS, MIN_LEAD_MS,
 } from "../src/modules/facebook/model.ts";
-import { pluginCredentialKind, pluginMounted, pluginTabs, pluginViews, pluginWrites, setPlugins, tabId } from "../src/modules/registry.ts";
-import { credentialBody, credentialField, credentialInputLabel, credentialLabel, credentialPlaceholder } from "../src/server/credentials.ts";
+import { pluginCredentialKind, pluginMounted, pluginTabs, setPlugins, tabId } from "../src/modules/registry.ts";
+import { credentialBody, credentialField, credentialInputLabel, credentialLabel, credentialPlaceholder, setCredential } from "../src/server/credentials.ts";
 import { automationFeatureKey, automationTabs, BUILTIN_TABS, isPluginTab } from "../src/sections/automation/tabs.ts";
 import { backendHas, setCapabilities } from "../src/server/scope.ts";
 
@@ -19,73 +21,61 @@ const matches = (s: string, re: RegExp) => assert.ok(re.test(s), s);
 const F = "/api/orgs/b/integrations/facebook";
 const CRED = "/api/orgs/b/integrations/credentials";
 
-test("view:設定、憑證狀態、canEdit 與 canPublish(組織管理員);憑證設好才算 configured;讀不到設定不丟錯", async () => {
-  setPlugins([facebook]);
-  const ok = make("b", { [F + "/settings"]: { apiVersion: "", effectiveVersion: "v24.0", pages: [{ id: "1", name: "A" }], saved: true }, [CRED]: [{ kind: "facebook", configured: true, account: "2 pages", method: "page_tokens" }] });
-  const v = (await ok.adapter.get("/api/view/facebook")) as any;
+test("設定與狀態:憑證狀態、canEdit 與 canPublish(組織管理員);憑證設好才算 configured;讀不到設定不丟錯", async () => {
+  make("b", { [F + "/settings"]: { apiVersion: "", effectiveVersion: "v24.0", pages: [{ id: "1", name: "A" }], saved: true }, [CRED]: [{ kind: "facebook", configured: true, account: "2 pages", method: "page_tokens" }] });
+  const v = await facebookView();
   assert.deepEqual([v.orgId, v.settings, v.credential.account, v.canEdit, v.canPublish, v.configured, v.error], ["b", { apiVersion: "", effectiveVersion: "v24.0", pages: [{ id: "1", name: "A" }] }, "2 pages", true, true, true, null]);
   // 成員:不能改、不能發佈;沒有憑證不算設好
-  const member = make("a", { "/api/orgs/a/integrations/credentials": [{ kind: "github", configured: true }] });
-  const m = (await member.adapter.get("/api/view/facebook")) as any;
+  make("a", { "/api/orgs/a/integrations/credentials": [{ kind: "github", configured: true }] });
+  const m = await facebookView();
   assert.deepEqual([m.canEdit, m.canPublish, m.configured, m.credential], [false, false, false, { kind: "facebook", configured: false }]);
-  // 設定讀失敗:error 放進 view,其他欄位仍有預設
-  const bad = make("b", { [F + "/settings"]: new Error("boom") });
-  const e = (await bad.adapter.get("/api/view/facebook")) as any;
-  assert.deepEqual([e.settings, e.configured, /boom/.test(e.error)], [{ apiVersion: "", effectiveVersion: "", pages: [] }, false, true]);
-  setPlugins([]);
+  // 設定讀失敗:error 放進結果,其他欄位仍有預設
+  make("b", { [F + "/settings"]: new Error("boom") });
+  const e = await facebookView();
+  assert.deepEqual([e.settings, e.configured, /boom/.test(e.error!)], [{ apiVersion: "", effectiveVersion: "", pages: [] }, false, true]);
 });
 
-test("讀取動作:專頁、貼文、成效、排程、草稿的參數轉成 query(refresh 與 insights=false 也是);都不是寫入", async () => {
-  setPlugins([facebook]);
+test("讀取:專頁、貼文、成效、排程、草稿的參數轉成 query(refresh 與 insights=false 也是);都不是寫入", async () => {
   const a = make("b", {
     [F + "/pages"]: { pages: [] }, [F + "/pages?refresh=1"]: { pages: ["r"] }, [F + "/posts?page=1&limit=20"]: { pages: ["p"] }, [F + "/posts?page=1&insights=0&refresh=1"]: { pages: ["q"] },
     [F + "/insights?page=1&period=week&days=7"]: { pages: ["i"] }, [F + "/scheduled?page=1"]: { pages: ["s"] },
-    [F + "/drafts?state=all&limit=100"]: { drafts: [], total: 0 }, [F + "/drafts/d%201"]: { id: "d 1" },
+    [F + "/drafts?state=all&limit=100"]: { drafts: [], total: 0 },
   });
-  const read = async (name: string, args: object) => { const r = await a.adapter.post("/api/action/" + name, args); assert.equal(r.write, false, name); return r.data; };
-  assert.deepEqual(await read("fb_pages", {}), { pages: [] });
-  assert.deepEqual(await read("fb_pages", { refresh: true }), { pages: ["r"] });
-  assert.deepEqual(await read("fb_posts", { page: "1", limit: 20, junk: 1 }), { pages: ["p"] });
-  assert.deepEqual(await read("fb_posts", { page: "1", insights: false, refresh: true }), { pages: ["q"] });
-  assert.deepEqual(await read("fb_insights", { page: "1", period: "week", days: 7, token: "LEAK" }), { pages: ["i"] });
-  assert.deepEqual(await read("fb_scheduled", { page: "1" }), { pages: ["s"] });
-  assert.deepEqual(await read("fb_drafts", { state: "all", limit: 100 }), { drafts: [], total: 0 });
-  assert.deepEqual(await read("fb_drafts", { id: "d 1" }), { id: "d 1" });
+  assert.deepEqual(await fbPages(), { pages: [] } as any);
+  assert.deepEqual(await fbPages({ refresh: true }), { pages: ["r"] } as any);
+  assert.deepEqual(await fbPosts({ page: "1", limit: 20, junk: 1 } as any), { pages: ["p"] } as any);
+  assert.deepEqual(await fbPosts({ page: "1", insights: false, refresh: true }), { pages: ["q"] } as any);
+  assert.deepEqual(await fbInsights({ page: "1", period: "week", days: 7, token: "LEAK" } as any), { pages: ["i"] } as any);
+  assert.deepEqual(await fbScheduled({ page: "1" }), { pages: ["s"] } as any);
+  assert.deepEqual(await fbDrafts({ state: "all", limit: 100 }), { drafts: [], total: 0 });
   assert.ok(a.calls.every((c) => !c.includes("LEAK") && !c.includes("junk")));
   assert.ok(a.calls.every((c) => c.startsWith("GET")), "讀取不能送 POST");
-  setPlugins([]);
+  assert.equal(a.writes(), 0);
 });
 
-test("寫入動作:草稿與設定只送認得的欄位;writes 清單是全部會改資料的名稱(讀取的不在裡面)", async () => {
-  setPlugins([facebook]);
+test("寫入:草稿與設定只送認得的欄位", async () => {
   const a = make("b");
-  const save = await a.adapter.post("/api/action/fb_draft_save", { id: "d1", pageId: "1", message: "hi", link: "https://x.example", imageAttachment: "abc.png", proposedTime: "2026-12-01T02:00:00Z", source: "doc:1", token: "LEAK", confirm: true });
-  assert.equal(save.write, true);
-  assert.equal((await a.adapter.post("/api/action/fb_draft_delete", { id: "d 1" })).write, true);
-  assert.equal((await a.adapter.post("/api/action/facebook_settings", { apiVersion: "v25.0", pages: [{ id: "1", name: "A" }], junk: 1 })).write, true);
-  assert.deepEqual(a.calls.filter((c) => c.startsWith("POST")), [
+  await saveDraft({ id: "d1", pageId: "1", message: "hi", link: "https://x.example", imageAttachment: "abc.png", proposedTime: "2026-12-01T02:00:00Z", source: "doc:1", token: "LEAK", confirm: true } as any);
+  await deleteDraft("d 1");
+  await saveFacebookSettings({ apiVersion: "v25.0", pages: [{ id: "1", name: "A" }], junk: 1 } as any);
+  assert.equal(a.writes(), 3);
+  assert.deepEqual(a.posts(), [
     `POST ${F}/drafts {"id":"d1","pageId":"1","message":"hi","link":"https://x.example","imageAttachment":"abc.png","proposedTime":"2026-12-01T02:00:00Z","source":"doc:1"}`,
     `POST ${F}/drafts/d%201/delete {}`,
     `POST ${F}/settings {"apiVersion":"v25.0","pages":[{"id":"1","name":"A"}]}`,
   ]);
-  assert.deepEqual(pluginWrites(), FB_WRITES);
-  assert.deepEqual([...FB_WRITES].sort(), ["facebook_connect_finish", "facebook_settings", "fb_draft_delete", "fb_draft_publish", "fb_draft_resolve", "fb_draft_save", "fb_scheduled_cancel"]);
-  for (const r of ["fb_pages", "fb_posts", "fb_insights", "fb_scheduled", "fb_drafts"]) assert.ok(!pluginWrites().includes(r), r);
-  setPlugins([]);
 });
 
-test("發佈與取消排程:只有畫面明確傳 confirm: true 才送 true(沒傳送 false,由核心拒絕);when、page 才送;其他欄位丟掉", async () => {
-  setPlugins([facebook]);
+test("發佈與取消排程:只有畫面明確傳 confirm: true 才送 true(其他送 false,由核心拒絕);when、page 才送;其他欄位丟掉", async () => {
   const a = make("b");
-  const pub = await a.adapter.post("/api/action/fb_draft_publish", { id: "d1", confirm: true });
-  assert.equal(pub.write, true);
-  await a.adapter.post("/api/action/fb_draft_publish", { id: "d1", confirm: true, when: "2026-12-01T02:00:00Z", message: "sneak", token: "LEAK" });
-  await a.adapter.post("/api/action/fb_draft_publish", { id: "d1" });
-  await a.adapter.post("/api/action/fb_draft_publish", { id: "d1", confirm: "true" });
-  const cancel = await a.adapter.post("/api/action/fb_scheduled_cancel", { id: "1_2", page: "1", confirm: true });
-  assert.equal(cancel.write, true);
-  await a.adapter.post("/api/action/fb_scheduled_cancel", { id: "1_2", page: "1" });
-  assert.deepEqual(a.calls.filter((c) => c.startsWith("POST")), [
+  await publishDraft("d1", { confirm: true });
+  await publishDraft("d1", { confirm: true, when: "2026-12-01T02:00:00Z", message: "sneak", token: "LEAK" } as any);
+  await publishDraft("d1", {} as any);
+  await publishDraft("d1", { confirm: "true" } as any);
+  await cancelScheduled("1_2", { page: "1", confirm: true });
+  await cancelScheduled("1_2", { page: "1" } as any);
+  assert.equal(a.writes(), 6);
+  assert.deepEqual(a.posts(), [
     `POST ${F}/drafts/d1/publish {"confirm":true}`,
     `POST ${F}/drafts/d1/publish {"confirm":true,"when":"2026-12-01T02:00:00Z"}`,
     `POST ${F}/drafts/d1/publish {"confirm":false}`,
@@ -93,16 +83,14 @@ test("發佈與取消排程:只有畫面明確傳 confirm: true 才送 true(沒�
     `POST ${F}/scheduled/1_2/cancel {"confirm":true,"page":"1"}`,
     `POST ${F}/scheduled/1_2/cancel {"confirm":false,"page":"1"}`,
   ]);
-  assert.ok(!a.calls.some((c) => c.includes("LEAK") || c.includes("sneak")));
-  setPlugins([]);
 });
 
-test("憑證:通用的 org_credential_set 對 facebook 送 page_tokens 與貼上的 JSON(serviceAccountJson 欄位);標籤與輸入說明來自 plugin;只回狀態", async () => {
+test("憑證:通用的寫入對 facebook 送 page_tokens 與貼上的 JSON(serviceAccountJson 欄位);標籤與輸入說明來自 plugin;只回狀態", async () => {
   setPlugins([facebook]);
   const json = '{"pages":[{"id":"1","token":"t"}]}';
   const a = make("b", { [CRED + "/facebook"]: { kind: "facebook", method: "page_tokens", configured: true, account: "1 page", hint: "1 page", token: "LEAK" } });
-  const r = await a.adapter.post("/api/action/org_credential_set", { kind: "facebook", serviceAccountJson: `  ${json}\n`, token: "ignored" });
-  assert.deepEqual([r.write, r.data], [true, { kind: "facebook", method: "page_tokens", configured: true, account: "1 page", hint: "1 page" }]);
+  const r = await setCredential("facebook", { serviceAccountJson: `  ${json}\n`, token: "ignored" });
+  assert.deepEqual([a.writes(), r], [1, { kind: "facebook", method: "page_tokens", configured: true, account: "1 page", hint: "1 page" }]);
   assert.ok(a.calls.includes(`POST ${CRED}/facebook ${JSON.stringify({ method: "page_tokens", serviceAccountJson: json })}`));
   assert.ok(!JSON.stringify(r).includes("LEAK"));
   assert.deepEqual(credentialBody("facebook", { serviceAccountJson: json }), { method: "page_tokens", serviceAccountJson: json });
@@ -114,20 +102,22 @@ test("憑證:通用的 org_credential_set 對 facebook 送 page_tokens 與貼上
   setPlugins([]);
 });
 
-test("Meta 登入:view 只有管理員帶狀態;開始與完成轉成 POST,只有完成算寫入;Meta 應用程式憑證走通用的憑證卡片", async () => {
+test("Meta 登入:只有管理員帶狀態;開始與完成轉成 POST,只有完成算寫入;Meta 應用程式憑證走通用的憑證卡片", async () => {
   setPlugins([facebook]);
   const status = { available: true, redirectUri: "https://o.example/cb", pending: true };
   const admin = make("b", { [F + "/connect"]: status, [CRED]: [{ kind: "facebook_app", configured: true, account: "app 1" }] });
-  const v = (await admin.adapter.get("/api/view/facebook")) as any;
+  const v = await facebookView();
   assert.deepEqual([v.login, v.appCredential.account, v.configured], [status, "app 1", false]);
   const member = make("a");
-  assert.equal(((await member.adapter.get("/api/view/facebook")) as any).login, null);
+  assert.equal((await facebookView()).login, null);
   assert.ok(!member.calls.some((c) => c.includes("/connect")), "成員不讀登入狀態");
 
   const a = make("b");
-  assert.equal((await a.adapter.post("/api/action/facebook_connect_start", { redirectUri: "https://evil.example" })).write, false);
-  assert.equal((await a.adapter.post("/api/action/facebook_connect_finish", { code: "LEAK" })).write, true);
-  assert.deepEqual(a.calls.filter((c) => c.startsWith("POST")), [`POST ${F}/connect {}`, `POST ${F}/connect/finish {}`]);
+  await startFacebookConnect();
+  assert.equal(a.writes(), 0);
+  await finishFacebookConnect();
+  assert.equal(a.writes(), 1);
+  assert.deepEqual(a.posts(), [`POST ${F}/connect {}`, `POST ${F}/connect/finish {}`]);
   assert.deepEqual(credentialBody("facebook_app", { serviceAccountJson: ' {"appId":"1","appSecret":"s"} ' }), { method: "app_secret", serviceAccountJson: '{"appId":"1","appSecret":"s"}' });
 
   assert.deepEqual([connectErrorText("ok"), connectErrorText(undefined), connectErrorText("<b>x</b>")], [undefined, undefined, undefined]);
@@ -139,20 +129,17 @@ test("Meta 登入:view 只有管理員帶狀態;開始與完成轉成 POST,只�
   setPlugins([]);
 });
 
-test("plugin 移除:分頁、view、action、憑證種類都沒有(view 與 action 404、不認得的種類 400),AI 自動化頁只剩內建分頁", async () => {
+test("plugin 移除:分頁與憑證種類都沒有(不認得的種類 400),AI 自動化頁只剩內建分頁", async () => {
   setPlugins([]);
   assert.deepEqual(pluginTabs("automation"), []);
   assert.deepEqual(automationTabs().map((t) => t.id), BUILTIN_TABS.map((t) => t.id));
   assert.deepEqual(automationTabs().map((t) => t.id), ["agents", "dispatch", "help", "log", "chain"]);
   assert.ok(!isPluginTab("facebook"));
-  assert.ok(!("facebook" in pluginViews()));
   const a = make("b");
-  assert.equal(await statusOf(a.adapter.get("/api/view/facebook")), 404);
-  for (const n of ["fb_pages", "fb_posts", "fb_drafts", "fb_draft_save", "fb_draft_publish", "fb_scheduled_cancel", "facebook_settings"]) assert.equal(await statusOf(a.adapter.post("/api/action/" + n, { id: "x" })), 404, n);
-  assert.equal(await statusOf(a.adapter.post("/api/action/org_credential_set", { kind: "facebook", serviceAccountJson: "{}" })), 400);
+  assert.equal(await statusOf(setCredential("facebook", { serviceAccountJson: "{}" })), 400);
   assert.equal(pluginCredentialKind("facebook"), undefined);
   assert.equal(credentialLabel("facebook"), "facebook");
-  assert.ok(!a.calls.some((c) => c.includes("facebook")), "不該送出任何請求");
+  assert.equal(a.calls.length, 0, "不該送出任何請求");
 });
 
 test("plugin 在:AI 自動化頁多一個分頁 facebook(排在內建之後,有圖示與功能 key);後端模組沒掛上或能力清單沒有就不算", () => {
@@ -213,18 +200,16 @@ test("畫面用的純函式:新舊提醒、指標值、草稿標題、附件 id"
 });
 
 test("草稿版本:存檔與發佈帶 version;處理結果不明的發佈送 outcome 與 confirm", async () => {
-  setPlugins([facebook]);
   const a = make("b");
-  await a.adapter.post("/api/action/fb_draft_save", { id: "d1", version: 3, message: "hi" });
-  await a.adapter.post("/api/action/fb_draft_publish", { id: "d1", version: 4, confirm: true });
-  const r = await a.adapter.post("/api/action/fb_draft_resolve", { id: "d1", outcome: "retry", confirm: true, token: "LEAK" });
-  assert.equal(r.write, true);
-  assert.deepEqual(a.calls.filter((c) => c.startsWith("POST")), [
+  await saveDraft({ id: "d1", version: 3, message: "hi" } as any);
+  await publishDraft("d1", { version: 4, confirm: true });
+  await resolveDraft("d1", { outcome: "retry", confirm: true, token: "LEAK" } as any);
+  assert.equal(a.writes(), 3);
+  assert.deepEqual(a.posts(), [
     `POST ${F}/drafts {"id":"d1","version":3,"message":"hi"}`,
     `POST ${F}/drafts/d1/publish {"confirm":true,"version":4}`,
     `POST ${F}/drafts/d1/resolve {"confirm":true,"outcome":"retry"}`,
   ]);
-  setPlugins([]);
 });
 
 test("編輯中的草稿被別處改了:沒改過的跟上最新版本;改過的保留打的字並回報衝突", () => {

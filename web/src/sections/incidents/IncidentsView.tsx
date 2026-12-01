@@ -1,7 +1,8 @@
 // 事件管理:事件列表 + 詳情、統計(Swift 的 IncidentsView、IncListPane、IncDeclareSheet;值班是範例資料,在 samples/incidents/)
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { useEffect, useMemo, useState } from "react";
-import { tool, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { declareIncident, incidentsQuery } from "../../server/incidents";
 import { ActorAvatar } from "../../components/Avatar";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorText } from "../../components/ErrorText";
@@ -14,8 +15,9 @@ import { Segmented } from "../../components/Segmented";
 import { StatusDot } from "../../components/StatusDot";
 import { color } from "../../lib/color";
 import { useDirectory } from "../../lib/directory";
+import { personLabel } from "../../lib/personLabel";
 import { useNow } from "../../lib/hooks";
-import { HEALTH_COLOR, INC_STATUS_COLOR, INC_STATUS_LABEL, arr, type Incident, type Service } from "../../models";
+import { INC_STATUS_COLOR, INC_STATUS_LABEL, arr, type Incident } from "../../models";
 import css from "./incidents.module.css";
 
 import type { SectionProps } from "../index";
@@ -32,12 +34,11 @@ const TABS: { value: Tab; label: string }[] = [{ value: "incidents", label: "事
 const TAB_KEY: Record<Tab, string> = { incidents: "incidents.list", stats: "incidents.stats" };
 
 export default function IncidentsView({ focusId, clearFocus }: SectionProps) {
-  const inc = useView<Incident[]>("incidents");
+  const inc = useQuery(incidentsQuery);
   const [incRaw, incErr] = inc;
-  const [services] = useView<Service[]>("services");
   const data: IncData = useMemo(() => ({
-    incidents: arr(incRaw), services: arr(services), loaded: incRaw !== undefined, error: incErr,
-  }), [incRaw, services, incErr]);
+    incidents: arr(incRaw), loaded: incRaw !== undefined, error: incErr,
+  }), [incRaw, incErr]);
   const [rawTab, setRawTab] = useState<Tab>("incidents");
   const tabs = useFeatureTabs(TABS.map((x) => x.value), rawTab, setRawTab, (x) => TAB_KEY[x]);
   const tab = tabs.shown, setTab = tabs.select;
@@ -102,18 +103,17 @@ export default function IncidentsView({ focusId, clearFocus }: SectionProps) {
 // MARK: - 左側列表
 
 function IncList({ selected, onSelect }: { selected?: string; onSelect: (id: string) => void }) {
-  const { incidents, services } = useInc();
+  const { incidents } = useInc();
   const [scope, setScope] = useState<"all" | "active" | "resolved">("all");
   const [sevFilter, setSevFilter] = useState<Set<number>>(new Set());
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState(false);
-  const svc = (id: string) => services.find((s) => s.id === id)?.name ?? id;
   const filtered = incidents.filter((i) => {
     if (scope === "active" && !isActive(i)) return false;
     if (scope === "resolved" && isActive(i)) return false;
     if (sevFilter.size && !sevFilter.has(i.sev)) return false;
     const q = query.trim().toLowerCase();
-    return !q || `${i.id} ${i.title} ${i.services.map(svc).join(" ")}`.toLowerCase().includes(q);
+    return !q || `${i.id} ${i.title} ${i.services.join(" ")}`.toLowerCase().includes(q);
   });
   const active = filtered.filter(isActive).sort((a, b) => a.sev - b.sev || a.startedAt.localeCompare(b.startedAt));
   const resolved = filtered.filter((i) => !isActive(i)).sort((a, b) => (b.resolvedAt ?? b.startedAt).localeCompare(a.resolvedAt ?? a.startedAt));
@@ -158,7 +158,6 @@ function IncList({ selected, onSelect }: { selected?: string; onSelect: (id: str
 }
 
 function IncRow({ inc, on, onClick }: { inc: Incident; on: boolean; onClick: () => void }) {
-  const { services } = useInc();
   const now = useNow(30000);
   const act = isActive(inc);
   return (
@@ -173,7 +172,7 @@ function IncRow({ inc, on, onClick }: { inc: Incident; on: boolean; onClick: () 
       <div className={"fw-medium" + (act ? "" : " " + css.fg2)}>{inc.title}</div>
       <div className="row gap6 caption">
         <span className={"fw-medium"} style={{ color: color(INC_STATUS_COLOR[inc.status]) }}>{INC_STATUS_LABEL[inc.status]}</span>
-        {inc.services.length > 0 && <><span className="faint">·</span><span className="muted ellipsis">{inc.services.map((id) => services.find((s) => s.id === id)?.name ?? id).join("、")}</span></>}
+        {inc.services.length > 0 && <><span className="faint">·</span><span className="muted ellipsis">{inc.services.join("、")}</span></>}
         <div className="grow" />
         {act ? <ActorAvatar actor={{ kind: "person", id: inc.commander }} size={16} /> : <span className={"faint " + css.xs}>{relative(inc.resolvedAt ?? inc.startedAt)}</span>}
       </div>
@@ -184,32 +183,24 @@ function IncRow({ inc, on, onClick }: { inc: Incident; on: boolean; onClick: () 
 // MARK: - 宣告事件
 
 function DeclareSheet({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
-  const { services } = useInc();
   const dir = useDirectory();
   const [title, setTitle] = useState("");
   const [sev, setSev] = useState(2);
-  const [svc, setSvc] = useState<Set<string>>(new Set());
   const [commander, setCommander] = useState("");
   const [impact, setImpact] = useState("");
-  const [sq, setSq] = useState("");
   const { busy, error, run, setError } = useRun();
   useEffect(() => {
     if (!open) return;
-    setTitle(""); setSev(2); setSvc(new Set()); setImpact(""); setSq(""); setError(undefined);
+    setTitle(""); setSev(2); setImpact(""); setError(undefined);
     setCommander(dir.assignable || (dir.people[0]?.id ?? ""));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   // MCP 的 incident_declare 要求 impact,所以影響範圍也要填(Swift 版畫面可以留空)
   const can = title.trim() !== "" && commander !== "" && impact.trim() !== "";
-  const list = services
-    .filter((s) => !sq.trim() || s.name.toLowerCase().includes(sq.trim().toLowerCase()) || svc.has(s.id))
-    .sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
   const submit = () => run(async () => {
     if (!can) return;
-    const r = await tool<{ id?: string } | string>("incident_declare", {
-      title: title.trim(), sev, impact: impact.trim(), commander, services: services.map((s) => s.id).filter((id) => svc.has(id)),
-    });
-    const id = typeof r === "string" ? (/INC-\d+/.exec(r)?.[0] ?? "") : r?.id ?? "";
+    const r = await declareIncident({ title: title.trim(), sev, impact: impact.trim(), commander });
+    const id = r.id;
     onClose();
     if (id) onCreated(id);
   });
@@ -229,27 +220,11 @@ function DeclareSheet({ open, onClose, onCreated }: { open: boolean; onClose: ()
       <label className={fieldClass}><span>指揮官</span>
         <select className="select" value={commander} onChange={(e) => setCommander(e.target.value)}>
           <option value="">請選擇</option>
-          {dir.people.map((p) => <option key={p.id} value={p.id}>{p.name}({p.role})</option>)}
+          {dir.people.map((p) => <option key={p.id} value={p.id}>{personLabel(p)}</option>)}
           {dir.assignable && !dir.person(dir.assignable) && <option value={dir.assignable}>{dir.name({ kind: "person", id: dir.assignable })}(我)</option>}
         </select>
       </label>
       <label className={fieldClass}><span>影響範圍</span><AutoTextarea minRows={3} value={impact} placeholder="哪些使用者、什麼功能受影響" onChange={setImpact} /></label>
-      <div className={fieldClass}>
-        <span>受影響的服務</span>
-        {services.length === 0 ? <span className="muted">沒有可選的服務</span> : (
-          <>
-            {services.length > 8 && <input className="input" placeholder="搜尋服務" value={sq} onChange={(e) => setSq(e.target.value)} />}
-            <div className={"col gap4 " + css.svcList}>
-              {list.map((s) => (
-                <label key={s.id} className="row gap6">
-                  <input type="checkbox" checked={svc.has(s.id)} onChange={(e) => setSvc((x) => { const n = new Set(x); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n; })} />
-                  <StatusDot c={HEALTH_COLOR[s.health]} size={7} />{s.name}<span className="caption muted">Tier {s.tier}</span>
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
       <ErrorText>{error}</ErrorText>
       <div className="row gap8">
         <div className="grow" />

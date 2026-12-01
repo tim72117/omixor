@@ -1,22 +1,30 @@
-// 開發進度 › Repositories(view code_repos、action code_repos_refresh):GitHub repo 與 GitLab 專案合成一張清單,形狀沿用舊 console
-// 的 CodeReposView(元件共用)。資料用 github.ts、gitlab.ts 的 view 整理,不另外讀一次。
-import type { Call } from "./adapter.ts";
+// 開發進度 › Repositories:GitHub repo 與 GitLab 專案合成一張清單。資料用 github.ts、gitlab.ts 的整理,不另外讀一次。
 import { credentialStates } from "./credentials.ts";
-import { githubView } from "./github.ts";
-import { gitlabView } from "./gitlab.ts";
+import { githubView, type GitHubView } from "./github.ts";
+import { gitlabView, type GitLabView } from "./gitlab.ts";
+import { refreshed } from "./client.ts";
+import { listQuery } from "./query.ts";
 import { ghBuildState, ghRunning, ghStateLabel, glBuildState, glStatusLabel } from "../lib/ciStatus.ts";
 
-type View = Awaited<ReturnType<typeof githubView>> | Awaited<ReturnType<typeof gitlabView>>;
+export type Platform = "github" | "gitlab";
+export type BuildState = "success" | "failure" | "running" | "canceled" | "other";
+export type CodeRepoBuild = { id: number; state: BuildState; status: string; label: string; title: string; branch: string; sha: string; url: string; at?: string };
+export type CodeRepo = {
+  platform: Platform; key: string; name: string; description: string; url: string; defaultBranch: string; visibility: string;
+  loaded: boolean; error?: string; openPulls: number; failingPulls: number; failedRuns: number; lastBuild: CodeRepoBuild | null; activityAt?: string;
+};
+export type CodePlatform = { configured: boolean; loggedIn: boolean; account?: string; error?: string; settingsError?: string; fetchedAt?: string; tracked: number; baseURL?: string };
+export type CodeReposView = { github: CodePlatform; gitlab: CodePlatform; repos: CodeRepo[] };
 
 /** 一個平台的連線狀態(組織憑證 + 組織設定) */
-const platformOf = (v: View, tracked: number, extra: Record<string, unknown> = {}) => ({
+const platformOf = (v: GitHubView | GitLabView, tracked: number, extra: Partial<CodePlatform> = {}): CodePlatform => ({
   configured: v.orgCredential.configured, loggedIn: v.loggedIn, account: v.orgCredential.account, error: v.snapshot.error ?? undefined,
-  settingsError: v.settingsError, fetchedAt: v.snapshot.fetchedAt ?? undefined, busy: false, tracked, ...extra,
+  settingsError: v.settingsError, fetchedAt: v.snapshot.fetchedAt ?? undefined, tracked, ...extra,
 });
 
-const baseRow = { description: "", defaultBranch: "", visibility: "", loaded: false, openPulls: 0, failingPulls: 0, failedRuns: 0, lastBuild: null as unknown };
+const baseRow = { description: "", defaultBranch: "", visibility: "", loaded: false, openPulls: 0, failingPulls: 0, failedRuns: 0, lastBuild: null as CodeRepoBuild | null };
 
-function githubRows(gh: Awaited<ReturnType<typeof githubView>>) {
+function githubRows(gh: GitHubView): CodeRepo[] {
   const infos = new Map<string, any>((gh.snapshot.repos as any[]).map((r) => [String(r.id).toLowerCase(), r]));
   return gh.settings.repos.map((key) => {
     const info = infos.get(key.toLowerCase());
@@ -38,7 +46,7 @@ function githubRows(gh: Awaited<ReturnType<typeof githubView>>) {
   });
 }
 
-function gitlabRows(gl: Awaited<ReturnType<typeof gitlabView>>) {
+function gitlabRows(gl: GitLabView): CodeRepo[] {
   const known = new Map<string, any>((gl.snapshot.projects as any[]).map((p) => [p.key, p]));
   return gl.settings.projects.map((key) => {
     const p = known.get(key);
@@ -59,19 +67,22 @@ function gitlabRows(gl: Awaited<ReturnType<typeof gitlabView>>) {
   });
 }
 
-/** 兩個平台的 view 合成 code_repos:GitHub 在前、GitLab 在後,各自照追蹤清單的順序 */
-export function mergeCodeRepos(gh: Awaited<ReturnType<typeof githubView>>, gl: Awaited<ReturnType<typeof gitlabView>>) {
+/** 兩個平台的資料合成一張清單:GitHub 在前、GitLab 在後,各自照追蹤清單的順序 */
+export function mergeCodeRepos(gh: GitHubView, gl: GitLabView): CodeReposView {
   return {
     github: platformOf(gh, gh.settings.repos.length),
     // GitLab 還要有伺服器網址才算設定好
-    gitlab: platformOf(gl, gl.settings.projects.length, { configured: gl.configured, baseURL: gl.baseURL || undefined, insecure: false }),
+    gitlab: platformOf(gl, gl.settings.projects.length, { configured: gl.configured, baseURL: gl.baseURL || undefined }),
     repos: [...githubRows(gh), ...gitlabRows(gl)],
   };
 }
 
-/** view code_repos 與 action code_repos_refresh(refresh = 兩個平台都重新讀) */
-export async function codeReposView(call: Call, refresh = false) {
-  const cred = await credentialStates(call);
-  const [gh, gl] = await Promise.all([githubView(call, { refresh, cred: cred.github }), gitlabView(call, { refresh, cred: cred.gitlab })]);
+/** refresh = 兩個平台都要伺服器重新讀 */
+export async function codeRepos(refresh = false): Promise<CodeReposView> {
+  const cred = await credentialStates();
+  const [gh, gl] = await Promise.all([githubView({ refresh, cred: cred.github }), gitlabView({ refresh, cred: cred.gitlab })]);
   return mergeCodeRepos(gh, gl);
 }
+export const codeReposQuery = listQuery("codeRepos", () => codeRepos());
+/** 兩邊都讀到後畫面重讀一次 */
+export const refreshCodeRepos = () => refreshed(codeRepos(true));

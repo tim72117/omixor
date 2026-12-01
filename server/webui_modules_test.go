@@ -246,7 +246,7 @@ func TestWebModuleThrottleGroupsIndependent(t *testing.T) {
 	}
 }
 
-// 網頁畫面的資料層會打的路由要在白名單裡:這裡把預設發行組合的白名單寫成檔案,web 的 contract 測試(usedNames.test.ts)拿它比對。
+// 網頁畫面的資料層會打的路由要在白名單裡:這裡把預設發行組合的白名單寫成檔案,web 的 contract 測試(serverRoutes.test.ts)拿它比對。
 // 改了白名單:UPDATE_WEB_ROUTES=1 go test -run TestWebRoutesFile . 重寫
 func TestWebRoutesFile(t *testing.T) {
 	skipIfMinimal(t)

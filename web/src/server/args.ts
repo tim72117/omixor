@@ -1,4 +1,4 @@
-// 參數與網址的小工具(adapter.ts 與各頁面的轉換共用)。不依賴 React 與瀏覽器。
+// 參數與網址的小工具(各領域函式共用)。不依賴 React 與瀏覽器。
 export type Args = Record<string, any>;
 
 /** 網址的一段(路徑參數) */

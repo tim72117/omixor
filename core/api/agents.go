@@ -12,20 +12,32 @@ func (a *API) agentRoutes(mux *http.ServeMux) {
 	ag := "/api/orgs/{org}/agents"
 	mux.HandleFunc("GET "+ag, a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		l, err := a.Svc.ListAgents(p, r.PathValue("org"))
-		reply(w, l, err)
+		out := []service.AgentWithRevision{}
+		for _, g := range l {
+			out = append(out, service.WithRevision(g))
+		}
+		reply(w, out, err)
 	}))
 	mux.HandleFunc("POST "+ag, a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
-		in := model.Agent{Active: true} // 沒給 active 視為啟用
+		var in struct {
+			model.Agent
+			BaseRevision string `json:"baseRevision"` // 樂觀鎖:讀到的 revision;不帶 = 不檢查
+		}
+		in.Active = true // 沒給 active 視為啟用
 		if err := read(r, &in); err != nil {
 			bad(w, err)
 			return
 		}
-		g, err := a.Svc.SaveAgent(p, r.PathValue("org"), in)
+		g, err := a.Svc.SaveAgentIf(p, r.PathValue("org"), in.Agent, in.BaseRevision)
 		reply(w, g, err)
 	}))
 	mux.HandleFunc("GET "+ag+"/{id}", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		g, err := a.Svc.GetAgent(p, r.PathValue("org"), r.PathValue("id"))
-		reply(w, g, err)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		reply(w, service.WithRevision(*g), nil)
 	}))
 	// 角色在角色端點(/mcp/agent)能用的工具與不能用的原因
 	mux.HandleFunc("GET "+ag+"/{id}/tools", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {

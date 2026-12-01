@@ -2,7 +2,10 @@
 // 專案成員與組織管理員看得到(開關在新增 / 修改專案的視窗)。
 // 新增、改名、改受限、刪除專案要組織管理員(核心檢查;裡面還有文件時刪不掉,顯示伺服器的錯誤訊息)。成員與倉庫連結在 ProjectAccess.tsx
 import { useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { useIsOrgAdmin } from "../development/issueApi";
+import { issuesQuery } from "../../server/issues";
+import { createProject, deleteProject, updateProject } from "../../server/projects";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
@@ -11,7 +14,7 @@ import { MenuButton } from "../../components/Menu";
 import { Modal } from "../../components/Modal";
 import { Switch } from "../../components/Switch";
 import type { Project } from "../../models";
-import { cleanProjectKey, projectHasIssues, projectKeyProblem, type Issue } from "../development/issueModel";
+import { cleanProjectKey, projectHasIssues, projectKeyProblem } from "../development/issueModel";
 import s from "./cabinet.module.css";
 import { ProjectMembersSheet, ProjectReposSheet } from "./ProjectAccess";
 
@@ -57,10 +60,10 @@ function ProjectSheet({ project, onClose, onSaved }: { project?: Project; onClos
   const [name, setName] = useState(project?.name ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
   const [key, setKey] = useState(project?.key ?? "");
-  const [issues] = useView<Issue[]>("issues");
+  const { data: issues } = useQuery(issuesQuery);
   const [restricted, setRestricted] = useState(project?.restricted ?? false);
   // 受限旗標只有組織管理員能改(專案管理員不行);只決定顯示,權限由核心判斷
-  const [org] = useView<{ canEdit: boolean }>("members", ["members", "orgs"]);
+  const isAdmin = useIsOrgAdmin();
   const restrictedChanged = restricted !== (project?.restricted ?? false);
   // 專案已經有 Issue 時代號不能改(伺服器連垃圾桶裡的也算;畫面只看得到清單裡的,提早唯讀,最後以伺服器回的訊息為準)
   const keyLocked = !!project && !!project.key && projectHasIssues(project.id, Array.isArray(issues) ? issues : []);
@@ -70,8 +73,8 @@ function ProjectSheet({ project, onClose, onSaved }: { project?: Project; onClos
     const k = cleanProjectKey(key);
     const access = restrictedChanged ? { restricted } : {}; // 沒改就不送
     const p = project
-      ? await action<Project>("project_update", { id: project.id, name: name.trim(), description: description.trim(), ...(!keyLocked && k !== (project.key ?? "") ? { key: k } : {}), ...access })
-      : await action<Project>("project_create", { name: name.trim(), description: description.trim(), ...(k ? { key: k } : {}), ...access });
+      ? await updateProject(project.id, { name: name.trim(), description: description.trim(), ...(!keyLocked && k !== (project.key ?? "") ? { key: k } : {}), ...access })
+      : await createProject({ name: name.trim(), description: description.trim(), ...(k ? { key: k } : {}), ...access });
     if (p?.id) onSaved(p);
     onClose();
   });
@@ -90,12 +93,12 @@ function ProjectSheet({ project, onClose, onSaved }: { project?: Project; onClos
       </div>
       <AutoTextarea minRows={3} maxRows={8} placeholder="說明(選填)" value={description} onChange={setDescription} />
       <div className="row gap8">
-        <Switch on={restricted} disabled={!org?.canEdit || busy} title="受限專案" onChange={setRestricted} />
+        <Switch on={restricted} disabled={!isAdmin || busy} title="受限專案" onChange={setRestricted} />
         <span>受限專案</span>
       </div>
       <span className="caption muted">
         {restricted ? "只有專案成員和組織管理員看得到這個專案、它的 Issue 與文件。" : "組織成員都看得到這個專案、它的 Issue 與文件。"}
-        {!org?.canEdit && "只有組織管理員可以改。"}
+        {!isAdmin && "只有組織管理員可以改。"}
       </span>
       {project && restrictedChanged && (
         <span className="caption c-red">
@@ -116,7 +119,7 @@ function ProjectSheet({ project, onClose, onSaved }: { project?: Project; onClos
 /** 刪除專案:裡面還有文件或 Issue(含垃圾桶裡的)時伺服器會拒絕,錯誤訊息照伺服器的顯示 */
 function DeleteProjectSheet({ project, onClose, onDeleted }: { project: Project; onClose: () => void; onDeleted: () => void }) {
   const { busy, error, run } = useRun();
-  const del = () => run(async () => { await action("project_delete", { id: project.id }); onDeleted(); onClose(); });
+  const del = () => run(async () => { await deleteProject(project.id); onDeleted(); onClose(); });
   return (
     <Modal open onClose={onClose} width={420} title={`刪除專案「${project.name}」?`}>
       <span className="muted">專案的文件櫃結構會一起刪除。裡面還有文件或 Issue(包含垃圾桶裡的)時不能刪,請先把文件、Issue 搬到別的專案或刪除;垃圾桶裡的 Issue 要由組織管理員永久刪除。</span>

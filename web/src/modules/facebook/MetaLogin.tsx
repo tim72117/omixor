@@ -4,11 +4,12 @@ import { Banner } from "../../components/Callout";
 import { OrgCredentialRow } from "../../sections/settings/OrgCredential";
 import { Section } from "../../sections/settings/form";
 import { useConnectFlow } from "../../sections/settings/useConnectFlow";
+import { finishFacebookConnect, startFacebookConnect } from "./api";
 import { CONNECT_PARAM, connectErrorText, metaDialogUrl, type FacebookView } from "./model";
 import css from "./facebook.module.css";
 
 export function MetaLogin({ v }: { v: FacebookView }) {
-  const { result, busy, error, start, finish } = useConnectFlow({ param: CONNECT_PARAM, start: "facebook_connect_start", finish: "facebook_connect_finish", checkURL: metaDialogUrl });
+  const { result, busy, error, start, finish } = useConnectFlow({ param: CONNECT_PARAM, start: startFacebookConnect, finish: finishFacebookConnect, checkURL: metaDialogUrl });
   const login = v.login;
   if (!login) return null;
   const failed = connectErrorText(result);

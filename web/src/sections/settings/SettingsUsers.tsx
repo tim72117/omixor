@@ -1,7 +1,8 @@
 // 設定 › 帳號:這台伺服器的使用者(只有伺服器管理員看得到這頁):停用(連同撤銷全部登入與授權)/ 啟用、撤銷 MCP(OAuth)授權。
 // 新增帳號、改伺服器角色不在畫面上(用 omixor CLI)。
 import { useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { revokeUserOAuth, setUserDisabled, usersQuery, type ServerUser } from "../../server/admin";
 import { useAuth } from "../../auth/auth";
 import { useConfirm } from "../../components/Confirm";
 import { ErrorText } from "../../components/ErrorText";
@@ -10,10 +11,8 @@ import { Pill } from "../../components/Pill";
 import { dateTime } from "../../lib/format";
 import { Form, Row, Section } from "./form";
 
-type ServerUser = { id: string; email: string; name: string; role: string; disabled: boolean; lastLoginAt?: string };
-
 export function SettingsUsers() {
-  const [users, loadError, reload] = useView<ServerUser[]>("admin_users");
+  const { data: users, error: loadError, reload } = useQuery(usersQuery);
   const me = useAuth()?.user?.id;
   const { busy, error, run } = useRun();
   const [notice, setNotice] = useState("");
@@ -21,7 +20,7 @@ export function SettingsUsers() {
   const apply = (f: () => Promise<string>) => run(async () => { setNotice(""); setNotice(await f()); reload(); });
 
   const setDisabled = (u: ServerUser, disabled: boolean) => apply(async () => {
-    await action("user_set_disabled", { email: u.email, disabled });
+    await setUserDisabled(u.email, disabled);
     return disabled ? `已停用 ${u.email}` : `已啟用 ${u.email}`;
   });
   const askDisable = (u: ServerUser) => confirm({
@@ -35,7 +34,7 @@ export function SettingsUsers() {
     buttons: [{
       label: "撤銷授權", danger: true,
       onClick: () => void apply(async () => {
-        const r = await action<{ revoked?: number }>("user_oauth_revoke", { email: u.email });
+        const r = await revokeUserOAuth(u.email);
         return r?.revoked ? `已撤銷 ${u.email} 的 MCP 授權` : `${u.email} 沒有可以撤銷的 MCP 授權`;
       }),
     }],

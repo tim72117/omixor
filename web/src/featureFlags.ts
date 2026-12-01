@@ -1,4 +1,4 @@
-// 功能開關的判斷(純函式,見 features.ts 的說明):view「system」+ 後端能力 + plugin → 頁面與分頁開不開。
+// 功能開關的判斷(純函式,見 features.ts 的說明):功能開關(server/system.ts)+ 後端能力 + plugin → 頁面與分頁開不開。
 // 獨立成檔是為了不依賴 React 與 api,讓 web/contract 可以直接測(空頁面規則等)。
 import { pluginMounted } from "./modules/registry.ts";
 import { backendHas } from "./server/scope.ts";
@@ -11,7 +11,7 @@ const NO_SWITCH = new Set<string>(["activity"]);
 
 /**
  * web 才有、核心沒登記的分頁(永遠顯示)。頁面自己的開關開著時,即使核心登記的分頁全關,頁面也照樣顯示
- * 以後端 view「system」的 webOnlyTabs 為準(目前沒有後端送這個欄位);
+ * 以功能開關的 webOnlyTabs 為準(目前沒有後端送這個欄位);
  * 這份只給還沒讀到、或舊版後端沒有這個欄位時用。原本的開發進度 › GitLab 已併進 Repositories,現在沒有 web 獨有分頁
  */
 export const WEB_ONLY_TABS_FALLBACK: Record<string, string[]> = {};
@@ -58,7 +58,7 @@ export function listedFeatures<T extends { key: string; parent?: string }>(items
 }
 
 /**
- * 還沒讀到(或讀不到)view「system」時的保守預設,同後端的 SystemFallback:
+ * 還沒讀到(或讀不到)功能開關時的保守預設,同後端的 SystemFallback:
  * 實驗功能關(web 認得的實驗分頁列在這裡,對應 core/model/features.go 的 Experimental;也就是系統層預設不開放的);
  * 其他(已實作的)開。
  * 讀到清單後一律以清單為準。
@@ -83,7 +83,7 @@ export function fallbackEnabled(key: string): boolean {
 }
 
 /**
- * 選用模組擁有的功能 key:後端沒編進該模組(view system 的 modules 沒列)時這些功能一律當作關,畫面不顯示對應的分頁。
+ * 選用模組擁有的功能 key:後端沒編進該模組(功能開關的 modules 沒列)時這些功能一律當作關,畫面不顯示對應的分頁。
  * console(自建伺服器的舊後端)沒有 GitHub、GitLab 的 view 與 action,但功能清單仍有這個 key(核心登記的);
  * plugin 的分頁(例如 infrastructure.gcp)不用列在這裡:modules/registry.ts 的 pluginMounted 看它登記的 moduleId;
  * 不擋的話分頁會開著卻讀不到資料。

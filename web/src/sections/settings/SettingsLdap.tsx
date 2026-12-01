@@ -1,7 +1,7 @@
 // 設定 › 認證 › LDAP 登入設定(只有瀏覽器登入的伺服器管理員;規則在 core/service/ldap_settings*.go)。
 // 服務帳號密碼只寫不讀:畫面只知道有沒有存。環境變數有指定時整區唯讀。
 import { useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
 import { refreshAuth } from "../../auth/auth";
 import { noticeIfSignedOut } from "../../auth/loginNotice";
 import { AutoTextarea } from "../../components/AutoTextarea";
@@ -10,7 +10,7 @@ import { ErrorText } from "../../components/ErrorText";
 import { Pill } from "../../components/Pill";
 import { Segmented } from "../../components/Segmented";
 import { dateTime } from "../../lib/format";
-import type { LdapConfig, LdapSettingsView, LdapTestResult } from "../../server/admin";
+import { ldapSettingsQuery, saveLdapSettings, testLdapLogin, type LdapConfig, type LdapSettingsView, type LdapTestResult } from "../../server/admin";
 import { Row, Section } from "./form";
 import { LDAP_PRESETS, ldapDisableRequest, ldapDraft, ldapReauthReady, ldapRequest, ldapSaveRequest, ldapWarnings, needsBindPassword, type LdapDraft, type LdapMethod } from "./ldapForm";
 import css from "./settings.module.css";
@@ -18,7 +18,7 @@ import css from "./settings.module.css";
 type TextKey = "url" | "bindDN" | "baseDN" | "userFilter" | "userDNTemplate" | "idAttr" | "nameAttr" | "mailAttr" | "requiredGroup" | "groupFilter" | "groupBaseDN" | "emailDomain";
 
 export function SettingsLdap() {
-  const [view, loadError] = useView<LdapSettingsView | null>("admin_ldap");
+  const { data: view, error: loadError } = useQuery(ldapSettingsQuery);
   const [notice, setNotice] = useState("");
   if (view === null) return null; // 這台伺服器沒有提供
   if (!view) {
@@ -55,17 +55,17 @@ function LdapEditor({ view, notice, setNotice }: { view: LdapSettingsView; notic
     </Row>
   );
 
-  const test = () => run(async () => { setTested(undefined); setTested(await action<LdapTestResult>("ldap_settings_test", ldapRequest(draft))); });
+  const test = () => run(async () => { setTested(undefined); setTested(await testLdapLogin(ldapRequest(draft))); });
   const save = () => run(async () => {
     setNotice("");
-    await action("ldap_settings_save", ldapSaveRequest(draft));
+    await saveLdapSettings(ldapSaveRequest(draft));
     await noticeIfSignedOut(SIGNED_OUT, refreshAuth); // 自己是 LDAP 登入的話 session 已經撤銷,會回到登入頁
     setDraft({ ...draft, bindPassword: "", testPassword: "", currentPassword: "" });
     setNotice("已儲存並套用。用 LDAP 登入網頁版的人(可能包括你)要重新登入。");
   });
   const disable = () => run(async () => {
     setNotice("");
-    await action("ldap_settings_save", ldapDisableRequest(draft));
+    await saveLdapSettings(ldapDisableRequest(draft));
     await noticeIfSignedOut(SIGNED_OUT, refreshAuth);
     setDraft({ ...draft, currentPassword: "" });
     setNotice("已停用 LDAP 登入。");

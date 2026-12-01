@@ -1,6 +1,5 @@
 // 通用 hooks(原本在 bits.tsx / omixorKit.tsx)
 import { useEffect, useState } from "react";
-import { useView } from "../api";
 
 /** 每隔 ms 毫秒重畫一次的現在時間(倒數、經過時間用) */
 export function useNow(ms = 1000): number {
@@ -41,10 +40,4 @@ export function useWidth<T extends HTMLElement>(): [(el: T | null) => void, numb
     return () => ro.disconnect();
   }, [el]);
   return [setEl, w];
-}
-
-/** 讀 view,後端還沒有這個 view 或格式不對時回傳空陣列(畫面顯示空狀態);第三個值是「已經有結果(資料或錯誤)」 */
-export function useList<T>(name: string, topics: string[] = []): [T[], string | undefined, boolean] {
-  const [d, err] = useView<T[]>(name, topics);
-  return [Array.isArray(d) ? d : [], err, d !== undefined || err !== undefined];
 }

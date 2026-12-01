@@ -1,6 +1,6 @@
 // CI/CD › 部署:版本變化、策略、進度、健康檢查,可核准與回滾(Swift 的 PipeDeploymentsTab.swift)
 import { useEffect, useRef, useState } from "react";
-import { action } from "../../api";
+import { action, useOmixor, useList } from "../sampleStubs";
 import { ActorLabel } from "../../components/Avatar";
 import { EnvBadge, RunStatusBadge } from "../../components/Badge";
 import { Card, cardTitleClass } from "../../components/Card";
@@ -13,9 +13,7 @@ import { ProgressBar } from "../../components/ProgressBar";
 import { Segmented } from "../../components/Segmented";
 import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
-import { useOmixor } from "../../lib/directory";
 import { dur, now, t, relative } from "../../lib/format";
-import { useList } from "../../lib/hooks";
 import { CHECK, ENV, ENV_ORDER, type Deployment, type EnvKey } from "../../models";
 
 import css from "./pipelines.module.css";

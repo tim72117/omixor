@@ -1,6 +1,7 @@
 // 自動化流程:每個流程的自主程度、啟用狀態、權限與成效;詳細視窗有流程圖與安全護欄(Swift 的 AutoFlowsView)
 import { Fragment, useState } from "react";
-import { action, useRun } from "../../api";
+import { useRun } from "../../api";
+import { action } from "../sampleStubs";
 import { AIBadge } from "../../components/Badge";
 import { Card, cardClass } from "../../components/Card";
 import { Chip } from "../../components/Chip";

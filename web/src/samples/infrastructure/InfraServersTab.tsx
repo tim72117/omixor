@@ -1,6 +1,6 @@
 // 伺服器分頁:篩選列、主機卡片格線、右側詳細面板(Swift 的 InfraServersTab.swift + InfraServerDetail.swift)
 import { useEffect, useState } from "react";
-import { action, tool } from "../../api";
+import { action, tool, useOmixor } from "../sampleStubs";
 import { EnvBadge, HealthBadge } from "../../components/Badge";
 import { Card, cardTitleClass } from "../../components/Card";
 import { SeriesChart, Sparkline } from "../../components/charts";
@@ -16,7 +16,6 @@ import { StatusDot } from "../../components/StatusDot";
 import { useAct } from "../../components/Toast";
 import { copyText } from "../../lib/clipboard";
 import { color } from "../../lib/color";
-import { useOmixor } from "../../lib/directory";
 import { useWidth } from "../../lib/hooks";
 import { ENV, ENV_ORDER, HEALTH, HEALTH_ORDER, type EnvKey, type HealthKey, type Server } from "../../models";
 import { Chip, SectionHeader, usageColor } from "./infraShared";

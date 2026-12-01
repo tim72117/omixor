@@ -182,6 +182,8 @@ export type AgentRoutine = {
 export type Agent = {
   id: string; name: string; role: string; symbol: string; color: string; instructions: string; active: boolean;
   routines: AgentRoutine[]; createdAt?: string; docAccess: Record<string, DocAccess>;
+  /** 讀到的版本;儲存時當 baseRevision 帶回去(別人改過核心回 409) */
+  revision?: string;
 };
 export type AgentTaskStatus = "queued" | "inProgress" | "blocked" | "done" | "canceled";
 export const TASK_LABEL: Record<AgentTaskStatus, string> = { queued: "待領取", inProgress: "進行中", blocked: "需要協助", done: "完成", canceled: "已取消" };
@@ -246,7 +248,7 @@ export type RunnerInfo = {
 export type RunnerHeld = { taskId: string; reason: string };
 /** 開始前看的一段內容(core/model/task_origin.go 的 ContentPart) */
 export type ContentPart = { kind: string; ref: string; author?: string; text: string; hidden?: boolean };
-/** action runner_task_preview:digest 綁定這一份任務、相關內容與角色定義;空 = 沒辦法整份涵蓋 */
+/** 開始前的預覽:digest 綁定這一份任務、相關內容與角色定義;空 = 沒辦法整份涵蓋 */
 export type TaskPreview = { task: AgentTask; agent: Agent; parts: ContentPart[]; contentDigest: string; roleDigest: string; digest: string };
 /** 網頁能改的欄位(core/model/runner_settings.go 的 RunnerEditable) */
 export type RunnerEditable = { autoRun: boolean; model: string; effort: string; timeoutMinutes: number };
@@ -256,18 +258,18 @@ export type RunnerChangeStatus = "pending" | "applied" | "conflict" | "rejected"
 export type RunnerSettingChange = RunnerEditable & {
   id: string; agentId: string; at: string; status: RunnerChangeStatus; reason?: "remoteOff" | "localOnly" | "invalid" | "failed";
 };
-/** action runner_settings(只有擁有者與組織管理員讀得到) */
+/** runner 的角色設定(只有擁有者與組織管理員讀得到) */
 export type RunnerSettingsView = {
   supported: boolean; online: boolean; remoteControl: boolean; isOwner: boolean;
   agents: RunnerAgentSetting[]; changes: RunnerSettingChange[];
 };
-/** view runners */
+/** runner 與最近的執行紀錄 */
 export type RunnersView = { runners: RunnerInfo[]; runs: RunnerRun[] };
 
 /** 組織鏈的一條邊:from 可以派工作給 to(label 空白 = 任務),to 做完回報給 from。節點是 "agent:<角色 id>" 或 "user:<email 小寫>" */
 export type ChainEdge = { from: string; to: string; label: string; fromActor?: ActorView; toActor?: ActorView };
 export type OrgChain = { edges: ChainEdge[]; updatedAt?: string };
-/** 組織鏈視圖(org_chain):鏈、組織成員(user 節點的候選)、能不能修改 */
+/** 組織鏈頁的資料:鏈、組織成員(user 節點的候選)、能不能修改 */
 export type OrgChainView = {
   org: string; canEdit: boolean; chain: OrgChain;
   members: { email: string; name: string; role: string }[]; error?: string;
@@ -287,7 +289,7 @@ export type ChannelMessage = {
   authorActor?: ActorView; mentionActors?: ActorView[];
 };
 export type ChannelPage = { messages: ChannelMessage[]; hasMore: boolean };
-/** 對話視圖(channels):我的頻道、我的節點、組織成員與角色 */
+/** 對話頁的資料:我的頻道、我的節點、組織成員與角色 */
 export type ChannelsView = {
   org: string; me: string; channels: Channel[];
   members: { email: string; name: string; role: string }[]; agents: Agent[]; error?: string;
@@ -320,16 +322,16 @@ export type CabinetView = { layout: CabinetSection[]; docs: CabinetDoc[]; layout
 /** 組織底下的專案(core 的 model.Project;PRJ-<n>)。
  *  restricted = 受限專案:只有專案成員、組織管理員看得到(Issue、文件櫃、專案本身),看不到的不會出現在清單、單筆回 404;false = 組織成員都看得到。
  *  myRole = 呼叫者在專案的角色("admin" 組織管理員或專案管理員、"member" 專案成員;不是成員沒有這個欄位)。
- *  改旗標用 action("project_update", { id, restricted }) 或建立時 project_create 帶 restricted(組織管理員) */
+ *  改旗標用 server/projects.ts 的 updateProject 或建立時 createProject 帶 restricted(組織管理員) */
 export type Project = { id: string; name: string; key?: string; description: string; repos: string[]; restricted: boolean; myRole?: string; createdAt: string; updatedAt: string };
 /** 專案成員(core 的 model.ProjectMember;GET …/projects/{id}/members)。node 是相容的節點寫法(user:<email>、agent:<角色 id>),role 是 "admin" | "member"。
- *  管理用 action("project_members" | "project_member_set" | "project_member_remove", { id: 專案 id, actor, role }),組織管理員或專案管理員 */
+ *  管理用 server/projects.ts 的 listProjectMembers、setProjectMember、removeProjectMember,組織管理員或專案管理員 */
 export type ProjectMember = { project: string; actor?: ActorView; node: string; role: string; createdAt: string };
 /** 專案與程式碼倉庫的連結(core 的 model.ProjectRepo;GET …/projects/repos)。只用於預設值與篩選,不是權限來源:
  *  建立 Issue 沒指定專案、repo 只連到一個專案時預設放進那個專案;依 repo 篩選時連到該 repo 的專案裡沒標 repo 的 Issue 也算。沒連任何專案 = 組織共用。
- *  連結、取消連結用 action("project_repo_link" | "project_repo_unlink", { id: 專案 id, repo }),回傳更新後的 Project(組織管理員) */
+ *  連結、取消連結用 linkProjectRepo、unlinkProjectRepo,回傳更新後的 Project(組織管理員) */
 export type ProjectRepo = { project: string; repo: string; createdAt: string };
-/** cabinet_query 的回傳:某個專案(空字串 = 未分專案)的結構與文件,加上組織的專案清單 */
+/** cabinetWithProjects 的回傳:某個專案(空字串 = 未分專案)的結構與文件,加上組織的專案清單 */
 export type CabinetQuery = CabinetView & { project: string; layoutSaved: boolean; projects: Project[]; projectsError?: string; error?: string };
 export const tabTitle = (t: CabinetTab) => (t.code ? `${t.code} ${t.label}` : t.label);
 

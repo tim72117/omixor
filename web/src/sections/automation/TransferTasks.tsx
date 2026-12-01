@@ -1,6 +1,7 @@
 // 轉移角色的任務:刪角色時名下有任務(409)要先轉移,或在角色頁單獨轉移(不刪角色)
 import { useState } from "react";
-import { action, ApiError, useRun } from "../../api";
+import { ApiError, useRun } from "../../api";
+import { deleteAgent, transferTasks } from "../../server/agents";
 import { ErrorText } from "../../components/ErrorText";
 import { Modal } from "../../components/Modal";
 import { Pill } from "../../components/Pill";
@@ -42,8 +43,8 @@ export function TransferTasksModal({ from, agents, counts: initialCounts, mode, 
   const open = (counts.queued ?? 0) + (counts.blocked ?? 0);
   const go = () => run(async () => {
     try {
-      if (mode === "delete") await action("agent_delete", { id: from.id, transferTo: to });
-      else await action("agent_task_transfer", { from: from.id, to, scope });
+      if (mode === "delete") await deleteAgent(from.id, to);
+      else await transferTasks({ from: from.id, to, scope });
     } catch (e) {
       if (e instanceof ApiError && e.data?.taskCounts) setCounts(e.data.taskCounts as Partial<Record<AgentTaskStatus, number>>);
       throw e;

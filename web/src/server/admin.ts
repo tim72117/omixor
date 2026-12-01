@@ -1,14 +1,11 @@
-// 伺服器管理員的帳號、登入方式與稽核紀錄(view admin_users / admin_auth / admin_ldap、action audit_list / user_set_disabled / user_oauth_revoke /
-// auth_ldap_test / ldap_settings_save / ldap_settings_test)
-// → 核心 /api/admin/*。給 adapter.ts 用。瀏覽器只有伺服器管理員能呼叫(server/webroutes.go 的 serverAdminPatterns);
+// 伺服器管理員的帳號、登入方式與稽核紀錄 → 核心 /api/admin/*。瀏覽器只有伺服器管理員能呼叫(server/webroutes.go 的 serverAdminPatterns);
 // 畫面只在能力清單有 settings.users / settings.auth / settings.audit 時顯示。
-import type { Call } from "./adapter.ts";
+import type { ActorView } from "../types.ts";
+import { changed, getRoot, postRoot } from "./client.ts";
 import { pick, query, type Args } from "./args.ts";
+import { listQuery, paramQuery } from "./query.ts";
 
-/** 會改資料的名稱(adapter.ts 的 WRITES;audit_list、auth_ldap_test 不改畫面上的資料) */
-export const ADMIN_WRITES = ["user_set_disabled", "user_oauth_revoke", "ldap_settings_save"];
-
-/** view admin_auth:這台伺服器的登入方式(null = 沒有啟用;core/service/auth_status.go) */
+/** 這台伺服器的登入方式(null = 沒有啟用;core/service/auth_status.go) */
 export type AuthStatusView = {
   evoleap: { server: string } | null;
   ldap: {
@@ -17,7 +14,7 @@ export type AuthStatusView = {
   } | null;
   gitlab: { server: string } | null;
 };
-/** action auth_ldap_test 的結果 */
+/** 連線測試的結果 */
 export type AuthCheck = { ok: boolean; message: string };
 
 /** LDAP 登入設定(core/model.LDAPConfig;不含密碼) */
@@ -28,7 +25,7 @@ export type LdapConfig = {
   requiredGroup: string; groupFilter: string; groupBaseDN: string;
   admins: string[]; emailDomain: string; trustMail: boolean;
 };
-/** view admin_ldap(core/service/ldap_settings.go);null = 這台伺服器沒有提供 */
+/** LDAP 設定的現況(core/service/ldap_settings.go);null = 這台伺服器沒有提供 */
 export type LdapSettingsView = {
   source: "none" | "env" | "stored"; editable: boolean; envVars: string[]; config: LdapConfig;
   hasBindPassword: boolean; canStorePassword: boolean; active: boolean; problem: string; warnings: string[]; updatedAt: string | null;
@@ -37,40 +34,41 @@ export type LdapSettingsView = {
 };
 /** password:輸入目前的密碼(account 是登入的帳號);recentLogin:要剛登入(until 之前);unavailable:不能改 */
 export type LdapReauth = { method: "password" | "recentLogin" | "unavailable"; account?: string; until?: string };
-/** action ldap_settings_test 的結果 */
+/** 測試登入的結果 */
 export type LdapTestResult = { ok: boolean; message: string; account?: string; name?: string; email?: string; admin: boolean };
 
-const LDAP_ARGS = ["config", "bindPassword", "testUsername", "testPassword"];
-/** 儲存才送:操作者本人目前的帳密(測試登入不送) */
-const LDAP_SAVE_ARGS = [...LDAP_ARGS, "currentUsername", "currentPassword"];
+export type ServerUser = { id: string; email: string; name: string; role: string; disabled: boolean; lastLoginAt?: string };
+export type AuditEntry = { id: number; at: string; userId: string; email: string; source?: string; actorRef?: ActorView; action: string; org?: string; detail?: Record<string, unknown> };
 
-export async function adminLdapView(call: Call): Promise<LdapSettingsView | null> {
+/** 這台伺服器的使用者 */
+export const listUsers = async (): Promise<ServerUser[]> => (await getRoot("/api/admin/users")) ?? [];
+export const usersQuery = listQuery("adminUsers", listUsers);
+export const setUserDisabled = (email: string, disabled: boolean) => changed(postRoot("/api/admin/users/disable", { email, disabled }));
+/** 撤銷這個人的 MCP(OAuth)授權 */
+export const revokeUserOAuth = (email: string) => changed(postRoot<{ revoked?: number }>("/api/admin/users/oauth-revoke", { email }));
+
+export const auditLog = async (limit: number): Promise<AuditEntry[]> => (await getRoot("/api/admin/audit" + query({ limit }, ["limit"]))) ?? [];
+export const auditQuery = paramQuery("adminAudit", auditLog);
+
+export const authStatus = (): Promise<AuthStatusView> => getRoot("/api/admin/auth");
+export const authStatusQuery = listQuery("adminAuth", authStatus);
+/** 用目前生效的設定連一次 LDAP;不改資料、不帶任何輸入 */
+export const testAuthConnection = () => postRoot<AuthCheck>("/api/admin/auth/test");
+
+export async function ldapSettings(): Promise<LdapSettingsView | null> {
   try {
-    return (await call.http.get("/api/admin/auth/ldap"))?.result ?? null;
+    return (await getRoot("/api/admin/auth/ldap")) ?? null;
   } catch (e: any) {
     if (e?.status === 404) return null;
     throw e;
   }
 }
+export const ldapSettingsQuery = listQuery("adminLdap", ldapSettings);
 
-export async function adminAuthView(call: Call): Promise<AuthStatusView | undefined> {
-  return (await call.http.get("/api/admin/auth"))?.result;
-}
+const LDAP_ARGS = ["config", "bindPassword", "testUsername", "testPassword"];
+/** 儲存才送:操作者本人目前的帳密(測試登入不送) */
+const LDAP_SAVE_ARGS = [...LDAP_ARGS, "currentUsername", "currentPassword"];
 
-/** view admin_users:這台伺服器的使用者 */
-export async function adminUsersView(call: Call): Promise<unknown[]> {
-  return (await call.http.get("/api/admin/users"))?.result ?? [];
-}
-
-/** 不認得的名稱回 undefined */
-export async function adminTool(call: Call, name: string, args: Args): Promise<unknown> {
-  switch (name) {
-    case "audit_list": return (await call.http.get("/api/admin/audit" + query(args, ["limit"])))?.result ?? [];
-    case "user_set_disabled": return call.http.post("/api/admin/users/disable", pick(args, ["email", "disabled"]));
-    case "user_oauth_revoke": return call.http.post("/api/admin/users/oauth-revoke", pick(args, ["email"]));
-    case "auth_ldap_test": return call.http.post("/api/admin/auth/test", {});
-    case "ldap_settings_save": return call.http.post("/api/admin/auth/ldap", pick(args, LDAP_SAVE_ARGS));
-    case "ldap_settings_test": return call.http.post("/api/admin/auth/ldap/test", pick(args, LDAP_ARGS));
-  }
-  return undefined;
-}
+/** 儲存與停用(內容見 sections/settings/ldapForm.ts) */
+export const saveLdapSettings = (input: Args) => changed(postRoot("/api/admin/auth/ldap", pick(input, LDAP_SAVE_ARGS)));
+export const testLdapLogin = (input: Args) => postRoot<LdapTestResult>("/api/admin/auth/ldap/test", pick(input, LDAP_ARGS));

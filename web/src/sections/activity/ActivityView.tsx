@@ -1,6 +1,7 @@
 // 動態:誰在什麼時候做了什麼(伺服器從操作紀錄組出,只列看得到的)。寫自由訊息是 MCP 工具 activity_post,畫面只讀。
 import { useEffect, useState } from "react";
-import { useActionQuery } from "../../api";
+import { useQuery } from "../../api";
+import { activityQuery, type ActivityItem } from "../../server/activity";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
@@ -8,15 +9,11 @@ import { ViewState } from "../../components/ViewState";
 import { useCanGo } from "../../features";
 import { dateTime, relative } from "../../lib/format";
 import { go } from "../../lib/nav";
-import { SECTIONS, type ActorView, type SectionId } from "../../types";
+import { SECTIONS, type SectionId } from "../../types";
 import type { SectionProps } from "../index";
 import css from "./activity.module.css";
 
-export type ActivityItem = {
-  id: number; at: string; actor?: ActorView; action: string;
-  section: string; icon: string; text: string; ref?: string;
-};
-type ActivityPage = { items: ActivityItem[]; next?: number };
+export type { ActivityItem } from "../../server/activity";
 
 const PAGE = 50;
 
@@ -24,7 +21,7 @@ export default function ActivityView({ focusId, clearFocus }: SectionProps) {
   // 往舊翻:記住每一頁的起點(看到的永遠是一頁,重讀時照現在的權限,不把舊內容疊在記憶體裡)
   const [cursors, setCursors] = useState<number[]>([]);
   const before = cursors[cursors.length - 1] ?? 0;
-  const page = useActionQuery<ActivityPage>("activity_history", before ? { before, limit: PAGE } : { limit: PAGE }, ["activity"]);
+  const page = useQuery(activityQuery(before ? { before, limit: PAGE } : { limit: PAGE }), { topics: ["activity"] });
   const next = page.data?.next;
   useEffect(() => { if (focusId) clearFocus(); }, [focusId, clearFocus]);
 

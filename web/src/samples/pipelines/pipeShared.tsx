@@ -1,5 +1,5 @@
 // CI/CD 畫面共用(Swift 的 PipeShared.swift)
-import { tool } from "../../api";
+import { tool } from "../sampleStubs";
 import { SIcon } from "../../components/SIcon";
 import { dur, t } from "../../lib/format";
 import { useNow } from "../../lib/hooks";

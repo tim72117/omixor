@@ -2,8 +2,7 @@
 // 掛回去時放在 InfrastructureView 的 OmixorProvider 裡面。
 import { useEffect, useState } from "react";
 import { SIcon } from "../../components/SIcon";
-import { useOmixor } from "../../lib/directory";
-import { useList } from "../../lib/hooks";
+import { useOmixor, useList } from "../sampleStubs";
 import type { Server } from "../../models";
 import { InfraMapTab } from "./InfraMapTab";
 import { InfraServersTab } from "./InfraServersTab";

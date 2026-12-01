@@ -2,12 +2,10 @@
 // 移除:刪掉 modules/office/ 整個資料夾,不用改其他檔案。
 import { lazy } from "react";
 import type { WebPlugin } from "../registry.ts";
-import { officeLink } from "./view.ts";
 
 const plugin: WebPlugin = {
   id: "office",
   moduleId: "office",
-  views: { office_link: (call) => officeLink(call) },
   toolbar: [lazy(() => import("./OfficeButton.tsx"))],
 };
 

@@ -1,4 +1,4 @@
-// CI 狀態的名稱與中文標籤(GitHub Actions 的 run、GitLab 的 pipeline / job)。不依賴 React 與瀏覽器(contract/serverAdapter.test.ts)。
+// CI 狀態的名稱與中文標籤(GitHub Actions 的 run、GitLab 的 pipeline / job)。不依賴 React 與瀏覽器(contract/serverData.test.ts)。
 // 畫面元件、omixor server 的資料轉換(server/github.ts、gitlab.ts、codeRepos.ts)共用這一份:狀態的中文只在這裡翻,
 // 核心回的是英文代碼與原始狀態(GitHub 的 status / conclusion、GitLab 的 status)。
 

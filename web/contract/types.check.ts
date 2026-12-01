@@ -74,7 +74,8 @@ type _issueComment = [NoExtra<Extra<typeof issue.comments, IssueComment>>, NoMis
 // ---- 虛擬角色與任務
 conforms<Agent>()(agent);
 // agent_list.json 不在這裡檢查:陣列裡 docAccess 一個有值一個是 {},TS 推出的型別會把 key 變成 ?: undefined,跟 Record 對不上(執行期的測試有讀)
-type _agent = [NoExtra<Extra<typeof agent, Agent>>, NoMissing<Missing<typeof agent, Agent>>];
+// revision 只有 REST 的角色回應才有(core/service/agent_revision.go),不在 model 的範例檔裡
+type _agent = [NoExtra<Extra<typeof agent, Agent>>, NoMissing<Missing<typeof agent, Agent, "revision">>];
 type _routine = [NoExtra<Extra<typeof agent.routines, AgentRoutine>>, NoMissing<Missing<typeof agent.routines, AgentRoutine>>];
 
 // AgentTask:completedAt、claimedAt 前端沒用(只顯示 lockedUntil、claimedBy)

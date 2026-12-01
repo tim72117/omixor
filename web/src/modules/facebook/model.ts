@@ -33,7 +33,7 @@ export type Draft = {
 };
 export type DraftList = { drafts: Draft[]; total: number };
 
-/** view facebook(server.ts 的 facebookView) */
+/** 設定與狀態(api.ts 的 facebookView) */
 export type FacebookView = {
   orgId: string;
   settings: { apiVersion: string; effectiveVersion: string; pages: { id: string; name: string }[] };

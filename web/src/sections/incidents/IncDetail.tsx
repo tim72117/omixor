@@ -2,7 +2,8 @@
 // (Swift 的 IncDetailView、IncTimeline、IncPostmortem)
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { action, tool, useRun } from "../../api";
+import { useRun } from "../../api";
+import { addIncidentNote, updateIncident } from "../../server/incidents";
 import { ActorAvatar, ActorLabel } from "../../components/Avatar";
 import { AIBadge } from "../../components/Badge";
 import { Card, cardClass } from "../../components/Card";
@@ -97,7 +98,7 @@ function Stepper({ inc }: { inc: Incident }) {
   const confirm = () => run(async () => {
     if (!pending) return;
     const tt = note.trim();
-    await tool("incident_update", { incident_id: inc.id, status: pending, ...(tt ? { note: `狀態改為「${INC_STATUS_LABEL[pending]}」:${tt}` } : {}) });
+    await updateIncident(inc.id, { status: pending, ...(tt ? { note: `狀態改為「${INC_STATUS_LABEL[pending]}」:${tt}` } : {}) });
     setPending(undefined);
   });
   return (
@@ -142,10 +143,9 @@ const Impact = ({ inc }: { inc: Incident }) => (
 );
 
 function AISummary({ inc }: { inc: Incident }) {
-  const { services } = useInc();
   const dir = useDirectory();
   const { error, run } = useRun();
-  const draft = aiSummary(inc, services, dir);
+  const draft = aiSummary(inc, dir);
   return (
     <div className={"col gap8 " + css.aiBox}>
       <div className="row gap6">
@@ -153,7 +153,7 @@ function AISummary({ inc }: { inc: Incident }) {
         <span className={"h3 " + css.h3md}>AI 摘要</span>
         <div className="grow" />
         <span className={"caption " + css.aiNote}>由 AI 依時間軸整理</span>
-        <IconButton icon="arrow.clockwise" size={13} title="依最新時間軸重新整理" onClick={() => run(() => tool("incident_update", { incident_id: inc.id, ai_summary: draft }))} />
+        <IconButton icon="arrow.clockwise" size={13} title="依最新時間軸重新整理" onClick={() => run(() => updateIncident(inc.id, { aiSummary: draft }))} />
       </div>
       <div className={css.para}>{inc.aiSummary ?? draft}</div>
       {!inc.aiSummary && <span className="caption muted">尚未儲存摘要,以上為即時草稿。</span>}
@@ -185,7 +185,7 @@ function Timeline({ inc }: { inc: Incident }) {
   const submit = () => run(async () => {
     const tt = draft.trim();
     if (!tt) return;
-    await action("incident_note", { id: inc.id, text: tt });
+    await addIncidentNote(inc.id, tt);
     setDraft("");
   });
   return (
@@ -268,9 +268,8 @@ function TimelineRow({ e, start, first, last, showDay }: { e: IncidentEvent; sta
 // MARK: - 檢討報告
 
 function PostmortemView({ inc }: { inc: Incident }) {
-  const { services } = useInc();
   const dir = useDirectory();
-  const pm = postmortem(inc, services, dir);
+  const pm = postmortem(inc, dir);
   const [copied, copy] = useCopied();
   const section = (title: string, icon: string, body: React.ReactNode) => (
     <Card><span className={"row gap6 h3 " + css.h3md}><Icon name={icon} size={14} />{title}</span>{body}</Card>

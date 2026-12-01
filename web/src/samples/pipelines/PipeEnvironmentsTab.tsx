@@ -1,6 +1,6 @@
 // CI/CD › 環境:DORA 指標、服務 × 環境版本矩陣、每日執行(Swift 的 PipeEnvironmentsTab.swift)
 import { Area, Bar as RBar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { action } from "../../api";
+import { action, useOmixor, useList } from "../sampleStubs";
 import { HealthBadge } from "../../components/Badge";
 import { Card, cardTitleClass } from "../../components/Card";
 import { Metric } from "../../components/charts";
@@ -11,9 +11,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { color } from "../../lib/color";
-import { useOmixor } from "../../lib/directory";
 import { dur, monthDay, now, pct, startOfDay, t } from "../../lib/format";
-import { useList } from "../../lib/hooks";
 import { ENV, RUN, type Deployment, type EnvKey, type Incident, type PipelineRun, type Service } from "../../models";
 import { useState } from "react";
 import css from "./pipelines.module.css";

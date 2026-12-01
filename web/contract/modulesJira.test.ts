@@ -1,11 +1,12 @@
-// plugin jira(src/modules/jira):view / action → 核心 REST 的轉換、憑證種類(method 依輸入判斷)、多頁匯入的純邏輯、
-// plugin 移除時分頁與動作都消失(開發進度的分頁清單只剩內建)
+// plugin jira(src/modules/jira):api.ts → 核心 REST、憑證種類(method 依輸入判斷)、多頁匯入的純邏輯、
+// plugin 移除時分頁與憑證種類都消失(開發進度的分頁清單只剩內建)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { make, statusOf } from "./serverHarness.ts";
 import jira from "../src/modules/jira/index.ts";
-import { pluginCredentialKind, pluginMounted, pluginTabs, pluginViews, pluginWrites, setPlugins, tabId } from "../src/modules/registry.ts";
-import { credentialBody, credentialLabel } from "../src/server/credentials.ts";
+import { pluginCredentialKind, pluginMounted, pluginTabs, setPlugins, tabId } from "../src/modules/registry.ts";
+import { importJira, jiraProjects, jiraView, setupJira } from "../src/modules/jira/api.ts";
+import { credentialBody, credentialLabel, setCredential } from "../src/server/credentials.ts";
 import { addPage, credentialMethod, emptyTotals, GAP_MS, isCloudURL, nextRequest, sameBase } from "../src/modules/jira/model.ts";
 import { BUILTIN_IDS, devTabIds } from "../src/sections/development/tabs.ts";
 import { backendHas, setCapabilities } from "../src/server/scope.ts";
@@ -13,68 +14,60 @@ import { backendHas, setCapabilities } from "../src/server/scope.ts";
 const J = "/api/orgs/b/integrations/jira";
 const CRED = "/api/orgs/b/integrations/credentials";
 
-test("view:設定、憑證狀態、canEdit 對成舊畫面用的欄位;讀不到設定不丟錯", async () => {
-  setPlugins([jira]);
-  const ok = make("b", { [J + "/settings"]: { baseUrl: "https://acme.atlassian.net", email: "me@acme.test", isCloud: true, saved: true }, [CRED]: [{ kind: "jira", configured: true, method: "basic", account: "Boss" }] });
-  const v = (await ok.adapter.get("/api/view/jira")) as any;
+test("設定與狀態:憑證狀態、canEdit;讀不到設定不丟錯", async () => {
+  make("b", { [J + "/settings"]: { baseUrl: "https://acme.atlassian.net", email: "me@acme.test", isCloud: true, saved: true }, [CRED]: [{ kind: "jira", configured: true, method: "basic", account: "Boss" }] });
+  const v = await jiraView();
   assert.deepEqual([v.configured, v.baseURL, v.email, v.cloud, v.auth, v.loggedIn, v.account, v.error, v.canEdit], [true, "https://acme.atlassian.net", "me@acme.test", true, "basic", true, "Boss", null, true]);
   // 沒設定、成員:未設定、不能改;憑證驗證失敗的訊息放進 error
-  const none = make("a", {});
-  const n = (await none.adapter.get("/api/view/jira")) as any;
+  make("a", {});
+  const n = await jiraView();
   assert.deepEqual([n.configured, n.baseURL, n.loggedIn, n.canEdit, n.error], [false, "", false, false, null]);
-  const bad = make("b", { [J + "/settings"]: { baseUrl: "https://j.test" }, [CRED]: [{ kind: "jira", configured: true, method: "pat", checkError: "Jira rejected the credential" }] });
-  const b = (await bad.adapter.get("/api/view/jira")) as any;
+  make("b", { [J + "/settings"]: { baseUrl: "https://j.test" }, [CRED]: [{ kind: "jira", configured: true, method: "pat", checkError: "Jira rejected the credential" }] });
+  const b = await jiraView();
   assert.deepEqual([b.auth, b.error], ["bearer", "Jira rejected the credential"]);
-  const boom = make("b", { [J + "/settings"]: new Error("boom") });
-  const e = (await boom.adapter.get("/api/view/jira")) as any;
-  assert.deepEqual([e.configured, /boom/.test(e.error)], [false, true]);
-  setPlugins([]);
+  make("b", { [J + "/settings"]: new Error("boom") });
+  const e = await jiraView();
+  assert.deepEqual([e.configured, /boom/.test(e.error!)], [false, true]);
 });
 
-test("jira_setup:先存設定、有 token 再存憑證(email 有給 = basic 的 email:token,沒給 = pat);回傳不帶輸入", async () => {
-  setPlugins([jira]);
+test("連線設定:先存設定、有 token 再存憑證(email 有給 = basic 的 email:token,沒給 = pat);回傳不帶輸入", async () => {
   const cloud = make("b", { [CRED + "/jira"]: { kind: "jira", configured: true } });
-  const r = await cloud.adapter.post("/api/action/jira_setup", { baseURL: "acme.atlassian.net", email: " me@acme.test ", token: " tok-123 ", extra: 1 });
-  assert.deepEqual([r.write, r.data], [true, { ok: true }]);
-  assert.deepEqual(cloud.calls.filter((c) => c.startsWith("POST")), [
+  const r = await setupJira({ baseURL: "acme.atlassian.net", email: " me@acme.test ", token: " tok-123 " });
+  assert.deepEqual([cloud.writes(), r], [1, undefined]);
+  assert.deepEqual(cloud.posts(), [
     `POST ${J}/settings {"baseUrl":"acme.atlassian.net","email":"me@acme.test"}`,
     `POST ${CRED}/jira {"method":"basic","token":"me@acme.test:tok-123"}`,
   ]);
-  assert.ok(!JSON.stringify(r).includes("tok-123"));
   const dc = make("b", {});
-  await dc.adapter.post("/api/action/jira_setup", { baseURL: "https://jira.corp.test", email: "", token: "PersonalTokenValue" });
-  assert.deepEqual(dc.calls.filter((c) => c.startsWith("POST")), [`POST ${J}/settings {"baseUrl":"https://jira.corp.test"}`, `POST ${CRED}/jira {"method":"pat","token":"PersonalTokenValue"}`]);
+  await setupJira({ baseURL: "https://jira.corp.test", email: "", token: "PersonalTokenValue" });
+  assert.deepEqual(dc.posts(), [`POST ${J}/settings {"baseUrl":"https://jira.corp.test"}`, `POST ${CRED}/jira {"method":"pat","token":"PersonalTokenValue"}`]);
   // 沒給 token:只存設定
   const only = make("b", {});
-  await only.adapter.post("/api/action/jira_setup", { baseURL: "https://jira.corp.test", token: "  " });
-  assert.deepEqual(only.calls.filter((c) => c.startsWith("POST")), [`POST ${J}/settings {"baseUrl":"https://jira.corp.test"}`]);
+  await setupJira({ baseURL: "https://jira.corp.test", email: "", token: "  " });
+  assert.deepEqual(only.posts(), [`POST ${J}/settings {"baseUrl":"https://jira.corp.test"}`]);
   // 設定被核心拒絕(例如 http):不會繼續存憑證
   const refused = make("b", { [J + "/settings"]: Object.assign(new Error("baseUrl must use https"), { status: 400 }) });
-  assert.equal(await statusOf(refused.adapter.post("/api/action/jira_setup", { baseURL: "http://x.test", token: "t" })), 400);
+  assert.equal(await statusOf(setupJira({ baseURL: "http://x.test", email: "", token: "t" })), 400);
   assert.ok(!refused.calls.some((c) => c.includes("/credentials/")));
-  setPlugins([]);
 });
 
-test("jira_projects 是讀取;jira_import 是寫入、只送白名單的欄位", async () => {
-  setPlugins([jira]);
+test("專案清單是讀取;匯入是寫入、只送白名單的欄位", async () => {
   const a = make("b", { [J + "/projects"]: [{ key: "EDU", name: "教評" }], [J + "/import"]: { created: 2, more: false } });
-  const p = await a.adapter.post("/api/action/jira_projects", {});
-  assert.deepEqual([p.write, p.data], [false, [{ key: "EDU", name: "教評" }]]);
-  const i = await a.adapter.post("/api/action/jira_import", { projects: ["EDU"], includeClosed: true, max: 50, cursor: "c1", jql: "labels = a", token: "LEAK", junk: 1 });
-  assert.deepEqual([i.write, i.data], [true, { created: 2, more: false }]);
-  assert.deepEqual(a.calls.filter((c) => c.startsWith("POST")), [`POST ${J}/import {"projects":["EDU"],"jql":"labels = a","includeClosed":true,"max":50,"cursor":"c1"}`]);
-  assert.deepEqual(pluginWrites(), ["jira_setup", "jira_import"]);
-  setPlugins([]);
+  assert.deepEqual(await jiraProjects(), [{ key: "EDU", name: "教評" }]);
+  assert.equal(a.writes(), 0);
+  const i = await importJira({ projects: ["EDU"], includeClosed: true, max: 50, cursor: "c1", jql: "labels = a", token: "LEAK", junk: 1 } as any);
+  assert.deepEqual([a.writes(), i], [1, { created: 2, more: false }]);
+  assert.deepEqual(a.posts(), [`POST ${J}/import {"projects":["EDU"],"jql":"labels = a","includeClosed":true,"max":50,"cursor":"c1"}`]);
 });
 
-test("憑證:通用的 org_credential_set 對 jira 依 token 判斷 method(帶 : 是 basic);標籤來自 plugin", async () => {
+test("憑證:通用的寫入對 jira 依 token 判斷 method(帶 : 是 basic);標籤來自 plugin", async () => {
   setPlugins([jira]);
   assert.deepEqual(credentialBody("jira", { token: " me@x.test:abc " }), { method: "basic", token: "me@x.test:abc" });
   assert.deepEqual(credentialBody("jira", { token: "PersonalToken" }), { method: "pat", token: "PersonalToken" });
   assert.equal(credentialLabel("jira"), "Jira");
   assert.equal(pluginCredentialKind("jira")?.kind, "jira");
   const a = make("b", { [CRED + "/jira"]: { kind: "jira", method: "pat", configured: true, token: "LEAK" } });
-  const r = await a.adapter.post("/api/action/org_credential_set", { kind: "jira", token: "PersonalToken" });
+  const r = await setCredential("jira", { token: "PersonalToken" });
   assert.ok(!JSON.stringify(r).includes("LEAK"));
   assert.ok(a.calls.includes(`POST ${CRED}/jira {"method":"pat","token":"PersonalToken"}`));
   setPlugins([]);
@@ -114,16 +107,13 @@ test("plugin 在:開發進度多一個分頁 jira(圖示、模組 jira 沒掛上
   setPlugins([]);
 });
 
-test("plugin 移除:分頁、view、action、憑證種類都沒有(view 與 action 404、不認得的憑證種類 400),開發進度只剩內建分頁", async () => {
+test("plugin 移除:分頁、憑證種類都沒有(不認得的憑證種類 400),開發進度只剩內建分頁", async () => {
   setPlugins([]);
   assert.deepEqual(pluginTabs("development"), []);
   assert.deepEqual(devTabIds(), ["board", "issues", "repos", "decisions"]);
-  assert.ok(!("jira" in pluginViews()));
   const a = make("b");
-  assert.equal(await statusOf(a.adapter.get("/api/view/jira")), 404);
-  for (const name of ["jira_setup", "jira_projects", "jira_import"]) assert.equal(await statusOf(a.adapter.post("/api/action/" + name, {})), 404);
-  assert.equal(await statusOf(a.adapter.post("/api/action/org_credential_set", { kind: "jira", token: "t" })), 400);
+  assert.equal(await statusOf(setCredential("jira", { token: "t" })), 400);
   assert.equal(pluginCredentialKind("jira"), undefined);
   assert.equal(credentialLabel("jira"), "jira");
-  assert.ok(!a.calls.some((c) => c.includes("jira")), "不該送出任何請求");
+  assert.equal(a.calls.length, 0, "不該送出任何請求");
 });

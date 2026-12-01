@@ -69,7 +69,7 @@ export function isIssueRef(link: string, issues: Pick<Issue, "id" | "key">[] = [
 export const PROJECT_ALL = "";
 export const PROJECT_ORG = "-";
 
-// 篩選與各狀態的數量一律以後端 issue_query / issue_board 回傳的為準(counts、total 已依 project 計算),畫面不再自己篩、自己算
+// 篩選與各狀態的數量一律以後端回傳的(server/issues.ts 的 searchIssues / issueBoard)為準(counts、total 已依 project 計算),畫面不再自己篩、自己算
 export type Counts = Record<"open" | "closed" | "all", number>;
 
 // ---- 版本衝突

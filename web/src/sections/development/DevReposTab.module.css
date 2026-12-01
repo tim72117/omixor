@@ -1,6 +1,4 @@
 /* 開發進度 › Repositories */
-.insecureTop { padding: 8px 16px 0; }
-.insecure { padding: 0 16px 6px; }
 .statusBar { padding: 8px 16px; gap: 10px; }
 .vsep { width: 1px; height: 16px; background: var(--line); }
 .errors { background: color-mix(in srgb, var(--orange) 8%, transparent); }

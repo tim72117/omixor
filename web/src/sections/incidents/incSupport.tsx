@@ -6,15 +6,15 @@ import { color } from "../../lib/color";
 import type { useDirectory } from "../../lib/directory";
 import {
   HEALTH_COLOR, INC_STATUSES, INC_STATUS_COLOR, INC_STATUS_ICON, INC_STATUS_LABEL, WORK_STATUS_LABEL,
-  type Incident, type IncidentEventKind, type IncidentStatus, type Service, type WorkItem,
+  type Incident, type IncidentEventKind, type IncidentStatus, type WorkItem,
 } from "../../models";
 import type { Actor } from "../../types";
 import css from "./incidents.module.css";
 import { StatusDot } from "../../components/StatusDot";
 import { tOrNow } from "../../lib/format";
 
-export type IncData = { incidents: Incident[]; services: Service[]; loaded: boolean; error?: string };
-export const IncCtx = createContext<IncData>({ incidents: [], services: [], loaded: false });
+export type IncData = { incidents: Incident[]; loaded: boolean; error?: string };
+export const IncCtx = createContext<IncData>({ incidents: [], loaded: false });
 export const useInc = () => useContext(IncCtx);
 
 export const SEVS = [1, 2, 3, 4];
@@ -79,14 +79,12 @@ export function fmtDay(d: Date): string {
   return `${d.getMonth() + 1}/${d.getDate()} 週${"日一二三四五六"[d.getDay()]}`;
 }
 
-/** 服務標籤(服務頁是範例資料,沒有畫面可以跳過去) */
+/** 服務標籤(只有 id:沒有服務清單的後端,狀態未知) */
 export function ServiceChip({ id }: { id: string }) {
-  const { services } = useInc();
-  const s = services.find((x) => x.id === id);
   return (
     <span className={css.serviceChip}>
-      <StatusDot c={HEALTH_COLOR[s?.health ?? "unknown"]} size={7} />
-      {s?.name ?? id}
+      <StatusDot c={HEALTH_COLOR.unknown} size={7} />
+      {id}
     </span>
   );
 }
@@ -94,8 +92,8 @@ export function ServiceChip({ id }: { id: string }) {
 type Dir = ReturnType<typeof useDirectory>;
 
 /** 本機「AI」整理:依資料產生摘要(Swift 的 IncAI.summary) */
-export function aiSummary(inc: Incident, services: Service[], dir: Dir): string {
-  const names = inc.services.map((id) => services.find((s) => s.id === id)?.name ?? id).join("、");
+export function aiSummary(inc: Incident, dir: Dir): string {
+  const names = inc.services.join("、");
   const ev = sortedTimeline(inc);
   const parts = [`${sevLabel(inc.sev)} 事件,影響 ${names || "未指定服務"},已持續 ${fmtDuration(durationOf(inc))}。`];
   const finding = [...ev].reverse().find((e) => e.kind === "aiFinding");
@@ -114,9 +112,9 @@ export type Postmortem = {
 };
 
 /** workItems:後續工作的標題與狀態(範例資料,見 samples/incidents/FollowUps.tsx;沒給就只列 id) */
-export function postmortem(inc: Incident, services: Service[], dir: Dir, workItems: WorkItem[] = []): Postmortem {
+export function postmortem(inc: Incident, dir: Dir, workItems: WorkItem[] = []): Postmortem {
   const ev = sortedTimeline(inc);
-  const names = inc.services.map((id) => services.find((s) => s.id === id)?.name ?? id).join("、");
+  const names = inc.services.join("、");
   const commander = dir.person(inc.commander)?.name ?? inc.commander;
   const summary = `${fmtDateTime(inc.startedAt)} 起,${names || "服務"} 發生「${inc.title}」,定為 ${sevLabel(inc.sev)},共持續 ${fmtDuration(durationOf(inc))} 後解決。由 ${commander} 擔任指揮官。`;
   const key = ev.filter((e) => isKey(e.kind));

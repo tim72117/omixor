@@ -1,7 +1,7 @@
 // ⌘K 指令面板:跳到頁面、事件(Swift 的 CommandPalette;服務、伺服器、自動化流程的項目在同目錄的 paletteEntries.ts)。
 // 網頁版沒有開放它,和其他範例畫面一起放在 samples/
 import { useEffect, useRef, useState } from "react";
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { Icon } from "../../components/Icon";
 import { go } from "../../lib/nav";
 import { arr, type Incident } from "../../models";

@@ -4,8 +4,8 @@ import { SIcon } from "../../components/SIcon";
 import type { useAct } from "../../components/Toast";
 import { whoName } from "./itemModel";
 import { acceptIssue, releaseIssue } from "./issueAcceptApi";
-import { useView } from "../../api";
-import type { Account } from "../../auth/account";
+import { useQuery } from "../../api";
+import { accountQuery } from "../../server/account";
 import { useIsOrgAdmin } from "./issueApi";
 import { acceptState, canRelease, supportsAccept } from "./issueAcceptModel";
 import type { Issue } from "./issueModel";
@@ -15,7 +15,7 @@ type Run = ReturnType<typeof useAct>["run"];
 /** 沒人負責且未關閉:「接受」;被人接受且我是接受者本人或組織管理員:「放回」。角色負責的不顯示(用指派選單)。
  * 伺服器沒宣告支援接受功能(舊伺服器、還沒偵測到)時兩個按鈕都不顯示 */
 export function IssueAcceptButton({ issue, run }: { issue: Issue; run: Run }) {
-  const [acc] = useView<Account>("account", ["account"]);
+  const { data: acc } = useQuery(accountQuery);
   const isAdmin = useIsOrgAdmin();
   if (!supportsAccept(acc?.features)) return null;
   const st = acceptState(issue);

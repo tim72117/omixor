@@ -1,7 +1,11 @@
 // 設定 › 組織:新增、切換、改名組織,以及目前組織工作空間的各項設定入口(Swift 的 SettingsOrgsPane)
 // 建立只有伺服器管理員、改外觀只有該組織的管理員(後端判斷,畫面照旗標顯示);刪除只能用 CLI
 import { useEffect, useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
+import { createOrg, orgsQuery, updateOrg } from "../../server/orgs";
+import { agentsQuery } from "../../server/agents";
+import { cabinetQuery } from "../../server/cabinet";
+import { issuesQuery } from "../../server/issues";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
 import { Modal, ModalTitle } from "../../components/Modal";
@@ -10,7 +14,7 @@ import { color } from "../../lib/color";
 import { useCanCreateOrg } from "../../auth/auth";
 import { switchOrg } from "../../lib/switchOrg";
 import { go } from "../../lib/nav";
-import type { AgentsView, CabinetView, Organization, OrgIndex } from "../../models";
+import type { Organization } from "../../models";
 import { CabinetLayoutEditor } from "../cabinet/CabinetLayoutEditor";
 import { Form, Row, Section } from "./form";
 import css from "./settings.module.css";
@@ -28,10 +32,10 @@ export function OrgBadge({ org, size = 24 }: { org: Pick<Organization, "symbol" 
 }
 
 export function SettingsOrgs() {
-  const [idx, idxErr] = useView<OrgIndex>("orgs");
-  const [agents] = useView<AgentsView>("agents", ["orgs"]);
-  const [cab, cabErr] = useView<CabinetView>("cabinet", ["orgs"]);
-  const [issues] = useView<{ status: string }[]>("issues", ["orgs"]);
+  const { data: idx, error: idxErr } = useQuery(orgsQuery);
+  const { data: agents } = useQuery(agentsQuery, { topics: ["orgs"] });
+  const { data: cab, error: cabErr } = useQuery(cabinetQuery, { topics: ["orgs"] });
+  const { data: issues } = useQuery(issuesQuery, { topics: ["orgs"] });
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Organization>();
   const [editingLayout, setEditingLayout] = useState(false);
@@ -40,10 +44,10 @@ export function SettingsOrgs() {
   const cur = orgs.find((o) => o.id === idx?.current);
   const layout = Array.isArray(cab?.layout) ? cab!.layout : [];
   const n = (v: unknown[] | undefined) => (Array.isArray(v) ? v.length : "—");
-  const setup = (title: string, icon: string, detail: string, onClick: () => void) => (
+  const setup = (title: string, icon: string, detail: string, onClick?: () => void) => (
     <Row label={<span className="row gap6"><Icon name={icon} size={13} />{title}</span>}>
       <span className="caption muted">{detail}</span>
-      <button className="btn" onClick={onClick}>設定…</button>
+      {onClick && <button className="btn" onClick={onClick}>設定…</button>}
     </Row>
   );
   return (
@@ -66,7 +70,8 @@ export function SettingsOrgs() {
       </Section>
       <Section header={`「${cur?.name ?? ""}」的工作空間`}>
         {canGo("automation") && setup("虛擬角色", "person.2", `${n(agents?.agents)} 個角色;角色設定、例行任務、文件存取範圍`, () => go("automation", "agents"))}
-        {setup("文件櫃結構", "archivebox", cab ? `${layout.length} 個區塊、${layout.reduce((s, x) => s + x.tabs.length, 0)} 個頁籤` : cabErr ? "讀不到" : "—", () => setEditingLayout(true))}
+        {setup("文件櫃結構", "archivebox", cab ? `${layout.length} 個區塊、${layout.reduce((s, x) => s + x.tabs.length, 0)} 個頁籤` : cabErr ? "讀不到" : "—",
+          cur?.myRole === "admin" ? () => setEditingLayout(true) : undefined /* 存結構要組織管理員 */)}
         {canGo("development") && featuresNow().enabled("development.issues") && setup("Issue", "exclamationmark.bubble", Array.isArray(issues) ? `${issues.filter((i) => i.status === "open").length} 件未解決` : "—", () => go("development", "issues"))}
       </Section>
       {creating && <NewOrgSheet onClose={() => setCreating(false)} />}
@@ -100,7 +105,7 @@ function NewOrgSheet({ onClose }: { onClose: () => void }) {
   const [switchNow, setSwitchNow] = useState(true);
   const { busy, error, run } = useRun();
   const create = () => run(async () => {
-    const made = await action<Organization>("org_create", { name: name.trim(), symbol, color: col });
+    const made = await createOrg({ name: name.trim(), symbol, color: col });
     onClose();
     if (switchNow) switchOrg(made.id); // 伺服器不管各人的目前組織,畫面自己切
   });
@@ -133,7 +138,7 @@ function EditOrgSheet({ original, onClose }: { original: Organization; onClose: 
       <ErrorText>{error}</ErrorText>
       <div className={"row gap8 " + css.end}>
         <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn primary" disabled={!draft.name.trim() || busy} onClick={() => run(async () => { await action("org_update", draft as unknown as Record<string, unknown>); onClose(); })}>儲存</button>
+        <button className="btn primary" disabled={!draft.name.trim() || busy} onClick={() => run(async () => { await updateOrg(draft.id, draft); onClose(); })}>儲存</button>
       </div>
     </Modal>
   );

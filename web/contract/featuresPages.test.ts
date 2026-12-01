@@ -7,7 +7,7 @@ import { setPlugins } from "../src/modules/registry.ts";
 import { setCapabilities } from "../src/server/scope.ts";
 
 const f = (key: string, enabled: boolean, parent?: string): FeatureState => ({ key, name: key, description: "", parent, experimental: false, default: true, enabled, on: enabled, changed: false });
-const view = (features: FeatureState[], extra: Partial<SystemView> = {}): SystemView => ({ features, saved: true, canEdit: false, source: "core", error: "", alwaysOn: [], notice: { seq: 0, text: "" }, ...extra });
+const view = (features: FeatureState[], extra: Partial<SystemView> = {}): SystemView => ({ features, saved: true, canEdit: false, source: "core", error: "", ...extra });
 
 test("頁面的分頁全沒開:導覽不顯示;有分頁開著才顯示;沒有分頁的頁面不受影響", () => {
   setPlugins([]);

@@ -1,5 +1,7 @@
-import { Suspense, useEffect, useRef, useState } from "react";
-import { useView } from "./api";
+import { Suspense, useEffect, useState } from "react";
+import { useQuery } from "./api";
+import { badgesQuery } from "./server/badges";
+import { orgsQuery } from "./server/orgs";
 import { AccountBox } from "./auth/AccountBox";
 import s from "./App.module.css";
 import { EmptyState } from "./components/EmptyState";
@@ -13,23 +15,20 @@ import { DirectoryProvider } from "./lib/directory";
 import { useFeatures, useFeaturesError, useFeaturesSync, useLocalNotice, useTimedNotice } from "./features";
 import { PluginToolbar } from "./modules/PluginToolbar";
 import { SECTION_VIEWS } from "./sections";
-import { HOME_SECTION, SECTIONS, type Nav, type SectionId } from "./types";
-import type { OrgIndex } from "./models";
-import { StatusDot } from "./components/StatusDot";
+import { HOME_SECTION, SECTIONS, type SectionId } from "./types";
 
-/** 側邊欄徽章:各功能可以登記 view「badges」回傳 {section: 數字} */
+/** 側邊欄徽章:{ 頁面 id: 數字 }(server/badges.ts) */
 function useBadges(): Record<string, number> {
-  const [b] = useView<Record<string, number>>("badges", ["alerts", "incidents", "approvals", "issues", "agents", "pipeline_runs", "voice_jobs"], { throttleMs: 5000 });
-  return b ?? {};
+  const { data } = useQuery(badgesQuery, { topics: ["incidents", "issues", "agents"], throttleMs: 5000 });
+  return data ?? {};
 }
 
 export function App() {
-  const [nav] = useView<Nav>("nav");
   const badges = useBadges();
   useFeaturesSync();
   const flags = useFeatures();
-  // 這個分頁的所在頁以網址為準(lib/nav.ts);網址沒有路由時 useNavSync 會採用後端的目前頁
-  const { route, canGoBack } = useNavSync(nav);
+  // 這個分頁的所在頁以網址為準(lib/nav.ts);網址沒有路由時 useNavSync 用預設落點
+  const { route, canGoBack } = useNavSync();
   // 系統設定關掉的頁面不顯示(useNavSync 會把網址換成預設落點;這裡先照預設落點畫,不閃一下)
   const asked = (route?.section ?? HOME_SECTION) as SectionId;
   const available = (id: SectionId) => flags.visible(id);
@@ -60,7 +59,6 @@ export function App() {
         ))}
         <div className={s.spacer} />
         <AccountBox />
-        <McpStatus />
       </aside>
       <main className="main">
         <header className={"toolbar " + s.toolbar}>
@@ -84,7 +82,7 @@ export function App() {
   );
 }
 
-/** 讀不到功能開關(view「system」)時一直顯示:讀到過就照最後一份,從來沒讀到就用保守預設(實驗功能關) */
+/** 讀不到功能開關時一直顯示:讀到過就照最後一份,從來沒讀到就用保守預設(實驗功能關) */
 function FeaturesLoadError() {
   const err = useFeaturesError();
   const flags = useFeatures();
@@ -99,18 +97,9 @@ function FeaturesLoadError() {
 
 /** 跳到關掉的功能、所在頁被關掉時,畫面上方的提示(5 秒後自動消失;同 App 的 FeatureNoticeBanner) */
 function FeatureNotice() {
-  const flags = useFeatures();
-  const server = flags.view?.notice;
-  // 第一次讀到時已經有的提示是之前的,不顯示
-  const base = useRef<number>();
-  if (server && base.current === undefined) base.current = server.seq;
-  const fresh = server && base.current !== undefined && server.seq > base.current ? server : undefined;
-  const [s, closeS] = useTimedNotice(fresh?.seq ?? 0, fresh?.text ?? "");
   const local = useLocalNotice();
-  const [l, closeL] = useTimedNotice(local.seq, local.text);
-  const text = l ?? s;
+  const [text, close] = useTimedNotice(local.seq, local.text);
   if (!text) return null;
-  const close = () => { closeS(); closeL(); };
   return (
     <div className="feature-notice">
       <Icon name="switch.2" size={14} />
@@ -122,7 +111,7 @@ function FeatureNotice() {
 }
 
 function OrgSwitcher() {
-  const [idx] = useView<OrgIndex>("orgs");
+  const { data: idx } = useQuery(orgsQuery);
   const [open, setOpen] = useState(false);
   const cur = idx?.orgs.find((o) => o.id === idx.current);
   usePinSelectedOrg(idx);
@@ -142,17 +131,5 @@ function OrgSwitcher() {
         </Dropdown>
       )}
     </div>
-  );
-}
-
-// MCP 的位址與用法在 設定 › 整合;側欄只在這個部署沒有 MCP 入口時提醒,按了跳過去看原因
-function McpStatus() {
-  const [m] = useView<{ status: { state: string; error?: string }; url: string }>("mcp");
-  if (!m || m.status.state === "listening") return null;
-  return (
-    <button className="btn link mcp-status" title={m.status.error ?? m.status.state} onClick={() => go("settings", "integrations")}>
-      <StatusDot c="orange" size={7} />
-      <span className="caption">沒有 MCP 入口</span>
-    </button>
   );
 }

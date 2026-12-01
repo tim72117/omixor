@@ -1,4 +1,4 @@
-// view「system」的 modules 來自核心 GET /api/modules(不是從功能清單猜的):編進來的 plugin 分頁要顯示得出來。
+// 功能開關的 modules 來自核心 GET /api/modules(不是從功能清單猜的):編進來的 plugin 分頁要顯示得出來。
 // 回歸:只回 integrations 時,粉絲專頁、旁白、訪客、Jira 的分頁全部消失。伺服器端(瀏覽器能讀 /api/modules)見 server/webui_modules_list_test.go。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,6 +9,7 @@ import office from "../src/modules/office/index.ts";
 import visitors from "../src/modules/visitors/index.ts";
 import voice from "../src/modules/voice/index.ts";
 import { flagsOf } from "../src/featureFlags.ts";
+import { systemView } from "../src/server/system.ts";
 import { pluginToolbar, setPlugins } from "../src/modules/registry.ts";
 
 const tabs = ["automation.facebook", "development.jira", "monitoring.visitors", "pipelines.voice"];
@@ -16,7 +17,7 @@ const features = tabs.flatMap((key) => [key.split(".")[0], key]).map((key) => ({
 
 async function flags(ids: string[]) {
   const a = make("b", { "/api/orgs/b/system": { features }, "/api/modules": ids.map((id) => ({ id, name: id })) });
-  const v: any = await a.adapter.get("/api/view/system");
+  const v = await systemView();
   assert.deepEqual(v.modules, ids);
   assert.ok(a.calls.includes("GET /api/modules"));
   return flagsOf(v);

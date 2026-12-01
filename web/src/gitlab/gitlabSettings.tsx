@@ -1,23 +1,18 @@
-// GitLab 的設定元件(設定 › 程式碼倉庫 用):伺服器網址與 CA 憑證、登入流程(OAuth 應用程式或個人存取權杖)、登出、追蹤的專案。
+// GitLab 的設定元件(設定 › 程式碼倉庫 用):伺服器網址、追蹤的專案。
 // 從原本的 GitLab 分頁搬出來;資料在 開發進度 › Repositories(只看資料)。
-// 資料:view gitlab;動作:gitlab_settings、gitlab_ensure_connection、gitlab_add_project、gitlab_remove_project、connection_*(見 omixor 文件櫃 DOC-32《console/docs/PORTING.md》)。
+// 讀寫在 server/gitlab.ts。
 import { useState } from "react";
-import { action, useRun } from "../api";
+import { useRun } from "../api";
+import { addGitlabProject, refreshGitlab, removeGitlabProject, saveGitlabURL, type GitLabView } from "../server/gitlab";
 import { Banner } from "../components/Callout";
 import { Card, cardTitleClass } from "../components/Card";
 import { SIcon } from "../components/SIcon";
 import { useAct } from "../components/Toast";
 import { Row, Section } from "../sections/settings/form";
-import type { GitLabView } from "./GitLabTab";
 import css from "./gitlab.module.css";
 
 const openURL = (u: string) => u && window.open(u, "_blank", "noopener");
 const err = (e: any) => String(e?.message ?? e);
-
-export function InsecureBanner({ gl }: { gl: GitLabView }) {
-  if (!gl.insecure) return null;
-  return <Banner tint="red">目前「不驗證憑證」:連線可能被攔截,token 也可能外流。只能在測試環境用;正式環境請改成指定公司的 CA 憑證檔。</Banner>;
-}
 
 /** 網址是組織的設定;CA 憑證檔與不驗證憑證沒有(核心只信任伺服器設定的 CA) */
 export function ServerCard({ gl }: { gl: GitLabView }) {
@@ -28,7 +23,7 @@ export function ServerCard({ gl }: { gl: GitLabView }) {
       <div className={cardTitleClass}>1. 公司的 GitLab 在哪裡</div>
       <input className="input" placeholder="https://gitlab.corp.example.com" value={base} onChange={(e) => setBase(e.target.value)} />
       <div className="caption muted">只要網址(不用 /api/v4)。omixor 只讀,token 只會送到這一台主機。</div>
-      <button className={"btn primary " + css.selfStart} disabled={busy || !base.trim()} onClick={() => run(() => action("gitlab_settings", { baseURL: base.trim() }))}>儲存</button>
+      <button className={"btn primary " + css.selfStart} disabled={busy || !base.trim()} onClick={() => run(() => saveGitlabURL(base.trim()))}>儲存</button>
       {error && <Banner>{error}</Banner>}
     </Card>
   );
@@ -46,9 +41,9 @@ export function GitLabProjects({ gl }: { gl: GitLabView }) {
   const webOf = (key: string) => snapProjects.find((p) => p.key === key)?.url ?? `${gl.baseURL}/${key}`;
   const addProject = async () => {
     try {
-      await action("gitlab_add_project", { project: newProject.trim() });
+      await addGitlabProject(newProject.trim());
       setNewProject(""); setProjectError(undefined);
-      action("gitlab_refresh").catch(() => undefined);
+      refreshGitlab().catch(() => undefined);
     } catch (e) { setProjectError(err(e)); }
   };
   return (
@@ -59,7 +54,7 @@ export function GitLabProjects({ gl }: { gl: GitLabView }) {
           <SIcon name="shippingbox" size={13} className="muted" />
           <span className="grow ellipsis">{nameOf(k)}</span>
           <button className="btn small link" onClick={() => openURL(webOf(k))}>在 GitLab 打開</button>
-          {editable && <button className="btn small danger" onClick={() => run(() => action("gitlab_remove_project", { project: k }))}>停止追蹤</button>}
+          {editable && <button className="btn small danger" onClick={() => run(() => removeGitlabProject(k))}>停止追蹤</button>}
         </Row>
       ))}
       {editable && <Row>

@@ -1,12 +1,12 @@
 // Issue 垃圾桶(只有組織管理員):列出已刪除的 Issue,可以還原或永久刪除(永久刪除要二次確認,無法復原)。
 import { useCallback, useEffect, useState } from "react";
-import { useView } from "../../api";
+import { useQuery } from "../../api";
 import { useConfirm } from "../../components/Confirm";
 import { EmptyState } from "../../components/EmptyState";
 import { useAct } from "../../components/Toast";
 import { useOmixor } from "../../lib/directory";
 import { monthDayTime } from "../../lib/format";
-import { loadTrash, purgeIssue, restoreIssue } from "./issueApi";
+import { issuesQuery, listTrash, purgeIssue, restoreIssue } from "../../server/issues";
 import { issueKey, type Issue } from "./issueModel";
 import s from "./IssueTrash.module.css";
 import { ModalTitle } from "../../components/Modal";
@@ -18,10 +18,10 @@ export function IssueTrash({ onClose }: { onClose: () => void }) {
   const [dlg, ask] = useConfirm();
   const { run, toastEl } = useAct();
   const reload = useCallback(() => {
-    loadTrash().then((l) => { setList(Array.isArray(l) ? l : []); setErr(undefined); }).catch((e) => setErr(String(e?.message ?? e)));
+    listTrash().then((l) => { setList(l); setErr(undefined); }).catch((e) => setErr(String(e?.message ?? e)));
   }, []);
   // 別處還原、刪除(收到 issues 通知)也重讀
-  const [tick] = useView<unknown>("issues");
+  const { data: tick } = useQuery(issuesQuery);
   useEffect(reload, [reload, tick]);
   const who = (a?: string) => (!a ? "—" : a === "mcp" ? "MCP 用戶端" : a.startsWith("agent:") ? o.name({ kind: "ai", id: a.slice(6) }) : o.name({ kind: "person", id: a }));
   return (

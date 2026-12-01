@@ -94,7 +94,7 @@ components/<Name>/
 | `Table` `tableClass` | `Table` | `variant="data"`(預設:黏表頭、整列 hover、`tableClass.sel` 選取列)/ `"simple"`(不黏表頭、`tableClass.click` 的列才 hover);`clearHead` 表頭不鋪底色 |
 | `Tile` `PlainButton` `tileClass` `plainClass` | `Tile` | 可點的磚塊(hover 稍亮、按下變淡;外觀另給,例如 `cardClass`)與不帶外觀的按鈕 |
 | `useToast` `useAct` | `Toast` | |
-| `ViewState` `ViewLoading` | `ViewState` | view 的標準載入 / 錯誤畫面,見下方「資料層」 |
+| `ViewState` `ViewLoading` | `ViewState` | 查詢的標準載入 / 錯誤畫面,見下方「資料層」 |
 | `ToggleChip` | `ToggleChip` | |
 | `Sparkline` `SeriesChart` `Metric` `SERIES_COLORS` `axisStyle` `axisProps` | `charts` | 只有這裡 import recharts;`<XAxis {...axisProps} />` = 刻度字樣 + 軸線顏色 |
 
@@ -105,7 +105,7 @@ components/<Name>/
 | `COLORS` `color` `hexColor` `personColor` | `lib/color.ts` |
 | `t`(ISO → 毫秒,空值 NaN)`tOrNow`(空值當作現在,用在還沒結束的區間)`now` `hm` `hhmm` `dur`(=`shortDuration`)`pct`(=`percent`)`num` `monthDay` `monthDayTime` `startOfDay` `isToday` | `lib/format.ts` |
 | `copyText` `useCopied` | `lib/clipboard.ts` |
-| `useNow` `useStored` `useWidth` `useList` | `lib/hooks.ts` |
+| `useNow` `useStored` `useWidth` | `lib/hooks.ts` |
 | `isAI` | `lib/actor.ts` |
 | `go` | `lib/nav.ts` |
 | `DirectoryProvider` `useDirectory` `OmixorProvider` `useOmixor` | `lib/directory.tsx` |
@@ -113,38 +113,39 @@ components/<Name>/
 
 ### 名稱目錄(DirectoryProvider + OmixorProvider)
 
-- `DirectoryProvider`(App 最外層)是唯一讀 `people`、`automations`、`agents`、`me` 的地方。
-- `OmixorProvider`(開發、CI/CD、伺服器頁)只另外讀 `services`、`repos`、`nav`,人名等沿用目錄,不再重複讀。
-- `name()` 只有一套後備規則:沒有 actor →「未指派」、人查不到 → id(沒有 id 是「?」)、AI → 自動化名稱/角色名稱/「MCP 用戶端」/「AI」、其他 →「系統」。
-- `me` 讀到前是 `""`(`ready` 為 false);`samples/development/DevPullRequestsTab` 在 `me` 未知時不顯示「加入審查」。
+- `DirectoryProvider`(App 最外層)讀人員與角色,`me` 是登入者的帳號。
+- `OmixorProvider`(開發、CI/CD、伺服器頁)沿用目錄,加上導覽(`go`、`canGo`)。
+- `name()` 只有一套後備規則:沒有 actor →「未指派」、人查不到 → id(沒有 id 是「?」)、AI → 角色名稱/「MCP 用戶端」/「AI」、其他 →「系統」。
+- 不知道登入者時 `me` 是 `""`(`ready` 為 false)。
 - 頭像(`components/Avatar`)一律從 `useDirectory()` 取資料,不需要 `OmixorProvider`。
 
-## 資料層(`api.ts` + `lib/viewStore.ts` + `lib/http.ts`)
+## 資料層(`server/` + `api.ts` + `lib/viewStore.ts` + `lib/http.ts`)
 
-- `useView(名稱, 主題?, {throttleMs?})` 與 `useActionQuery(名稱, 參數, 主題?)` 共用 `lib/viewStore.ts` 的快取:
-  同一個 view(或同一組 action + 參數)不論幾個元件在看都只發一個請求,重讀通知也只重讀一次;沒人看的收到通知就整筆丟掉,下次有人看才讀。
-  看不到的資料不能留著:伺服器回 401 / 403 / 404 / 410 時丟掉手上的資料,沒人看的不保留錯誤。key 與讀取方式在 `lib/queries.ts`(讀取只能由 key 決定)。
-  所以**同一個 view 在多個元件各自 `useView` 沒有額外成本**,不用為了省請求把資料一路往下傳。
-- 回傳值照舊是 `[data, error, reload]`,另外有欄位 `.data` `.error` `.loading`(請求進行中)`.status`(`"loading" | "error" | "ready"`)`.reload`。
-  重讀失敗時 `data` 保留上一次的結果(伺服器拒絕讀取除外)、`error` 有值。
-- `/api/view`、`/api/action`、`/api/tool` 是畫面內部的名稱,由 `server/adapter.ts` 轉成核心 REST(沒有這些 HTTP 路由)。
-  伺服器沒有變更通知:定期、分頁取得焦點、寫入之後整批重讀(`api.ts` 的 `refreshAll`)。
-- `action<T>(…)` / `tool<T>(…)` 沒給型別參數時回傳 `unknown`:要用回傳值就給型別(`models/` 裡的型別),或賦值給有型別的變數讓 TS 推斷;
-  不用回傳值(fire-and-forget)的就不用給。
-- `refreshTopics(主題)` 讓訂閱這些主題的資料一律重讀,版本衝突後用。
+- 每個領域一個檔(`server/issues.ts`、`channels.ts` …;plugin 的在自己的 `modules/<id>/api.ts`),匯出有型別的函式,直接打核心 REST;畫面直接呼叫,不另外拼路徑。
+  不限組織的路由(`/api/orgs`、`/api/admin`、`/api/system`)用 `getRoot` / `postRoot` / `putRoot`。
+- 讀:查詢物件定義在同一個檔(`listQuery(名稱, 函式)`,有參數的用 `paramQuery`;名稱不可重複),畫面用 `useQuery(查詢, {topics?, throttleMs?})`。
+  同一個 key 不論幾個元件在看都只發一個請求,重讀通知也只重讀一次;沒人看的收到通知就整筆丟掉,下次有人看才讀。
+  看不到的資料不能留著:伺服器回 401 / 403 / 404 / 410 時丟掉手上的資料,沒人看的不保留錯誤。所以**同一個查詢在多個元件各自 `useQuery` 沒有額外成本**,不用把資料一路往下傳。
+- 寫:函式本體用 `changed(...)` 包起來(`server/client.ts`),成功後整批重讀;讀取的不能包。按鈕的忙碌與錯誤用 `useRun()`。
+- 要伺服器向外部服務重新讀(`?refresh=1` 的重新整理)用 `refreshed(...)`:伺服器讀完才回應,之後畫面整批重讀;查詢的 load 不能用。
+- 回傳值是 `[data, error, reload]`,另外有欄位 `.data` `.error` `.loading`(請求進行中)`.status`(`"loading" | "error" | "ready"`)`.reload`。
+  重讀失敗時 `data` 保留上一次的結果(伺服器拒絕讀取除外)、`error` 有值;換參數時先顯示上一個結果。
+- 伺服器有變更時用 SSE 通知(`lib/liveUpdates.ts`),另外定期與分頁取得焦點時整批重讀(`api.ts` 的 `refreshAll`)。
+- `refreshTopics(主題)` 讓訂閱這些主題的資料重讀,版本衝突後用。
+- 新增函式要登記在 `contract/serverRoutes.test.ts`(漏了型別檢查不過),它會確認路由在伺服器的瀏覽器白名單裡。
 - 單元測試在 `contract/viewStore.test.ts`(`npm test`)。
 
 ### 載入與錯誤的標準寫法
 
 ```tsx
-const v = useView<Incident[]>("incidents");
+const v = useQuery(incidentsQuery);
 return <ViewState view={v} what="事件">{(list) => <IncidentList list={list} />}</ViewState>;
 ```
 
 - 還沒有資料:`ViewLoading`(轉圈 +「載入中…」;`variant="inline"` 給卡片內用)。
 - 沒有資料而且讀取失敗:「讀不到{what}」+ 錯誤訊息 +「重試」。
 - 有資料但最後一次重讀失敗:照常畫資料,上方一行橘色錯誤。
-- 一頁讀很多 view(例如總覽)時:主要的 view 用 `ViewState` 包;其他的至少把錯誤列出來(`ErrorText`),不要讓「讀不到」看起來像「沒有資料」。
+- 一頁讀很多查詢時:主要的那個用 `ViewState` 包;其他的至少把錯誤列出來(`ErrorText`),不要讓「讀不到」看起來像「沒有資料」。
 - 舊寫法(自己判斷 `data === undefined` 顯示「載入中…」、`ErrorText`)不用一次改完;新程式碼與改到的地方用 `ViewState`。
 
 ## 全域 class(`styles.css`)
@@ -156,7 +157,7 @@ return <ViewState view={v} what="事件">{(list) => <IncidentList list={list} />
 | reset / 元素 | `*` `html` `body` `#root` `button` `input` `select` `textarea`、焦點框(`:where(button, [role="button"], a, summary, [tabindex])`;`.side-item` `.list-item` `.list-row` 的焦點框往內縮) |
 | 排版工具 | `.row` `.col` `.grow` `.wrap` `.gap4/6/8/12` `.grid` `.g2/.g3/.g4` `.caption` `.muted` `.faint` `.mono` `.num` `.ellipsis` `.h2` `.h3` `.divider` `.hscroll` |
 | 按鈕與表單 | `.btn`(`.primary` `.danger` `.link` `.small` `.red` `.purple` `.indigo` `.green`)、`.input` `.select` |
-| App 骨架 | `.app` `.sidebar` `.side-group` `.side-label` `.side-item` `.side-badge` `.org-switcher` `.org-current` `.mcp-status` `.main` `.toolbar` `.content` `.feature-notice` |
+| App 骨架 | `.app` `.sidebar` `.side-group` `.side-label` `.side-item` `.side-badge` `.org-switcher` `.org-current` `.main` `.toolbar` `.content` `.feature-notice` |
 | 頁面骨架 | `.page-scroll` `.page-inner` `.page-title`、`.split` `.split-list` `.split-detail` |
 | 各頁共用的清單與列 | `.tabbar` `.tabscroll`(useTabScroll 依這兩個 class 找捲動容器,`data-fade-l/r` 邊緣淡出)、`.list` `.list-row` `.list-foot` `.list-item` `.list-head` `.section-label`、`.meta`(清單列的資訊行,配 MetaFit)、`.actions`(頁首動作群) |
 

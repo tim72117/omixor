@@ -96,12 +96,12 @@ func (s *Service) RunRoutine(p *model.Principal, org, agentID, routineID, by str
 	if err := s.needOrgAdmin(p, org); err != nil {
 		return nil, err
 	}
-	g, err := s.mustAgent(org, agentID)
+	s.agents.mu.Lock()
+	defer s.agents.mu.Unlock()
+	g, err := s.mustAgent(org, agentID) // 在鎖裡讀:下面整筆存回去,不能蓋掉同時進行的修改
 	if err != nil {
 		return nil, err
 	}
-	s.agents.mu.Lock()
-	defer s.agents.mu.Unlock()
 	for ri := range g.Routines {
 		r := g.Routines[ri]
 		if r.ID != routineID {

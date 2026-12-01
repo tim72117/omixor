@@ -1,6 +1,7 @@
 // 待核准收件匣:AI 準備好的動作,等人決定(Swift 的 AutoInboxView)
 import { useEffect, useState } from "react";
-import { action, useRun } from "../../api";
+import { useRun } from "../../api";
+import { action } from "../sampleStubs";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { Card, cardClass } from "../../components/Card";
 import { CodeBlock } from "../../components/CodeBlock";

@@ -1,5 +1,6 @@
 // 一筆執行的日誌:警示標籤與展開的時間線(執行日誌頁籤使用)。完整日誌用到才向核心讀(runner_run),不預先抓。
-import { useActionQuery } from "../../api";
+import { useQuery } from "../../api";
+import { runnerRunQuery } from "../../server/runners";
 import { ErrorText } from "../../components/ErrorText";
 import { Pill } from "../../components/Pill";
 import { dateTime } from "../../lib/format";
@@ -18,7 +19,7 @@ export function RunWarnings({ r }: { r: RunnerRun }) {
 
 /** 展開的執行日誌:依序的時間線;文字摘錄預設收合 */
 export function RunLogPanel({ runnerId, runId }: { runnerId: string; runId: string }) {
-  const [log, err] = useActionQuery<RunnerRun>("runner_run", { runner: runnerId, run: runId }, ["runners"]);
+  const { data: log, error: err } = useQuery(runnerRunQuery({ runner: runnerId, run: runId }), { topics: ["runners"] });
   if (err) return <ErrorText>{err}</ErrorText>;
   if (!log) return <span className="caption muted">讀取中…</span>;
   const entries = log.entries ?? [];

@@ -2,12 +2,10 @@
 // 規則與迴圈防護寫在 lib/navStore.ts 檔頭,網址格式在 lib/navRoute.ts。這裡只負責接上瀏覽器與 React:
 //   - browserEnv:window.history / location / popstate
 //   - guardedNavigate:功能開關(系統設定關掉的頁面不跳、不新增歷史,改在畫面上方提示)
-//   - useNavSync:App 呼叫一次,把後端的 nav 餵給 store,並把網址上被關掉的頁面換成預設落點
+//   - useNavSync:App 呼叫一次,網址沒有路由時用預設落點,並把網址上被關掉的頁面換成預設落點
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { action } from "../api";
 import { featuresNow, showFeatureNotice, sectionName, useFeatures } from "../features";
-import { HOME_SECTION, SECTIONS, type Nav, type SectionId } from "../types";
-import { type Route } from "./navRoute";
+import { HOME_SECTION, SECTIONS, type SectionId } from "../types";
 import { RouteStore, type NavState, type RouteEnv, type RouteSnapshot } from "./navStore";
 
 const browserEnv = (): RouteEnv => ({
@@ -24,8 +22,8 @@ const browserEnv = (): RouteEnv => ({
 
 const SECTION_IDS = new Set<string>(SECTIONS.map((s) => s.id));
 
-/** 後端的 navigate 只收 section 與 focusId(env、timeRange 是別的設定,不屬於路由) */
-const announce = (r: Route) => action("navigate", { section: r.section, focusId: r.focusId ?? "" });
+/** 伺服器不記各人的目前頁:沒有要告訴後端的事(RouteStore 仍支援) */
+const announce = () => Promise.resolve();
 
 export const routeStore = new RouteStore(browserEnv(), { isSection: (s) => SECTION_IDS.has(s), fallbackSection: HOME_SECTION, announce });
 routeStore.start();
@@ -54,15 +52,15 @@ export function useRoute(): RouteSnapshot {
 
 /**
  * App 呼叫一次:
- *   1. 把後端的目前頁餵給 store(啟動時網址沒有路由就採用它;之後 MCP 等推來的導覽,看得到的分頁才會跟)
+ *   1. 啟動時網址沒有路由就用預設落點
  *   2. 網址上的頁面被系統設定關掉(功能開關讀到之後才判斷)就換成預設落點,不新增歷史
  * 回傳目前的路由快照(App 照它畫)
  */
-export function useNavSync(backend: Nav | undefined): RouteSnapshot {
+export function useNavSync(): RouteSnapshot {
   const flags = useFeatures();
   const snap = useRoute();
   const { route } = snap;
-  useEffect(() => { routeStore.onBackendNav(backend); }, [backend?.section, backend?.focusId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { routeStore.onBackendNav({ section: HOME_SECTION }); }, []);
   const blocked = !!route && !flags.loading && !flags.visible(route.section);
   useEffect(() => { if (blocked) routeStore.redirect(HOME_SECTION); }, [blocked]);
   return snap;

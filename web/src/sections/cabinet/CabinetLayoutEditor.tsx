@@ -1,11 +1,13 @@
 // 文件櫃結構編輯:區塊與頁籤可新增、改名、刪除(裡面還有文件時不能刪)(Swift 的 CabinetLayoutEditor)
 import { useState } from "react";
-import { ApiError, action, useRun, useView } from "../../api";
+import { ApiError, useQuery, useRun } from "../../api";
+import { orgsQuery } from "../../server/orgs";
+import { saveCabinetLayout } from "../../server/cabinet";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
 import { iconButtonClass } from "../../components/IconButton";
 import { Modal, ModalTitle } from "../../components/Modal";
-import type { CabinetDoc, CabinetSection, CabinetTab, CabinetView, OrgIndex } from "../../models";
+import type { CabinetDoc, CabinetSection, CabinetTab, CabinetView } from "../../models";
 import { loadedCabinet } from "./layoutSource";
 import css from "./cabinet.module.css";
 import { Dropdown, menuItemClass } from "../../components/Menu";
@@ -97,7 +99,7 @@ export function CabinetLayoutEditor({ cabinet, loadError, ...rest }: EditorProps
 
 /** layoutVersion:載入結構時的版本號,存檔帶上(expectedVersion);別人先存過就 409,提示重新載入 */
 function LayoutForm({ project = "", projectName, layout, layoutVersion, docs, onClose }: Omit<EditorProps, "cabinet" | "loadError"> & { layout: CabinetSection[]; layoutVersion: number; docs: CabinetDoc[] }) {
-  const [orgs] = useView<OrgIndex>("orgs");
+  const { data: orgs } = useQuery(orgsQuery);
   const [draft, setDraft] = useState<CabinetSection[]>(() => JSON.parse(JSON.stringify(layout)));
   const [err, setErr] = useState<string>();
   const [baseVersion, setBaseVersion] = useState(layoutVersion); // 這份草稿是從哪個版本改的
@@ -121,7 +123,7 @@ function LayoutForm({ project = "", projectName, layout, layoutVersion, docs, on
     if (draft.length === 0 && baseVersion > 0 && !window.confirm("結構是空的,確定要儲存嗎?這會清掉目前所有區塊。")) return;
     run(async () => {
       try {
-        await action("cabinet_layout_save", { layout: draft, expectedVersion: baseVersion, ...(project ? { project } : {}) });
+        await saveCabinetLayout({ layout: draft, expectedVersion: baseVersion, ...(project ? { project } : {}) });
       } catch (e) {
         const v = conflictVersion(e);
         if (v !== undefined) setLatest(v);

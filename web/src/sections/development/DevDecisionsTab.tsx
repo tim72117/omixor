@@ -21,7 +21,8 @@ import { NeedsHelpList } from "../automation/NeedsHelp";
 import { useDev } from "./devShared";
 import ds from "./devShared.module.css";
 import s from "./DevDecisions.module.css";
-import { addDecision, answerDecision, decisionToIssue, reopenDecision, useDecisions, useViewer, withdrawDecision } from "./decisionApi";
+import { addDecision, answerDecision, useDecisions, useViewer } from "./decisionApi";
+import { decisionToIssue, reopenDecision, withdrawDecision } from "../../server/decisions";
 import {
   answerLabel, answerProblem, canAnswer, canReopen, canToIssue, canWithdraw, countByStatus, DECISION_LIMIT, draftProblem,
   emptyDraft, emptyOption, errorMessage, FEATURE_DECISION_REOPEN, FEATURE_DECISION_WITHDRAW, filterDecisions, KIND_COLOR, KIND_LABEL, MAX_OPTIONS,

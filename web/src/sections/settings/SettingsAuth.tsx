@@ -1,10 +1,10 @@
 // 設定 › 認證:這台伺服器開了哪些登入方式(只有伺服器管理員看得到這頁)、LDAP 連線測試,以及 LDAP 登入設定(SettingsLdap.tsx)。
 // evoleap、GitLab 來自啟動時的環境變數;回應不含任何密碼或金鑰(core/service/auth_status.go)。
 import { useState } from "react";
-import { action, useRun, useView } from "../../api";
+import { useQuery, useRun } from "../../api";
 import { ErrorText } from "../../components/ErrorText";
 import { Pill } from "../../components/Pill";
-import type { AuthCheck, AuthStatusView } from "../../server/admin";
+import { authStatusQuery, testAuthConnection, type AuthCheck } from "../../server/admin";
 import { Form, Row, Section } from "./form";
 import { SettingsLdap } from "./SettingsLdap";
 
@@ -17,11 +17,11 @@ const ENCRYPTION: Record<string, { text: string; color: string }> = {
 const on = (enabled: boolean) => (enabled ? <Pill text="已啟用" color="green" /> : <Pill text="未啟用" />);
 
 export function SettingsAuth() {
-  const [status, loadError] = useView<AuthStatusView>("admin_auth");
+  const { data: status, error: loadError } = useQuery(authStatusQuery);
   const { busy, error, run } = useRun();
   const [check, setCheck] = useState<AuthCheck>();
   const ldap = status?.ldap;
-  const test = () => run(async () => { setCheck(undefined); setCheck(await action<AuthCheck>("auth_ldap_test", {})); });
+  const test = () => run(async () => { setCheck(undefined); setCheck(await testAuthConnection()); });
 
   if (!status) {
     return <Form><Section header="認證" icon="key.horizontal">

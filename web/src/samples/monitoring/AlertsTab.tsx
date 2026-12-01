@@ -1,6 +1,7 @@
 // 告警分頁:依狀態分組(觸發中優先、依嚴重度排序),每列可確認/解除/靜音、建立事件、請 AI 分析(Swift 的 MonAlertsTab)
 import { useEffect, useMemo, useRef, useState } from "react";
-import { tool, useRun, useView } from "../../api";
+import { useRun } from "../../api";
+import { useView, tool } from "../sampleStubs";
 import { ActorLabel } from "../../components/Avatar";
 import { AICallout } from "../../components/Callout";
 import { EmptyState } from "../../components/EmptyState";

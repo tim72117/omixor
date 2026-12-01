@@ -1,5 +1,5 @@
 // 值班表(view on_call,範例資料)
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import { tOrNow } from "../../lib/format";
 import { arr, type OnCallShift } from "../../models";
 

@@ -2,22 +2,21 @@
 // 資料在 開發進度 › Repositories(兩個平台的 repo 一起列,只看資料:PR/MR、Actions/Pipeline);那裡沒設定好時用「前往設定」
 // 跳到這裡(focusId "repos"),這裡用「前往 開發進度 › Repositories」跳回去(focusId "repos")。
 // GitHub 的元件在這個檔;GitLab 的在 gitlab/gitlabSettings.tsx。
-// 資料:view github、view gitlab;動作:github_add_repo、github_remove_repo、gitlab_*。
+// 讀寫在 server/github.ts、gitlab.ts。
 import { useState } from "react";
-import { action, useView } from "../../api";
+import { useQuery } from "../../api";
+import { addGithubRepo, githubQuery, refreshGithub, removeGithubRepo, type GitHubView } from "../../server/github";
+import { gitlabQuery } from "../../server/gitlab";
 import { ErrorText } from "../../components/ErrorText";
 import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { go } from "../../lib/nav";
-import { GitLabProjects, InsecureBanner, ServerCard } from "../../gitlab/gitlabSettings";
-import type { GitLabView } from "../../gitlab/GitLabTab";
-import type { GitHubView } from "../development/DevGitHubTab";
+import { GitLabProjects, ServerCard } from "../../gitlab/gitlabSettings";
 import { Form, Row, Section } from "./form";
 import css from "./settings.module.css";
 import { useFeatures } from "../../features";
 import { OrgCredentialRow } from "./OrgCredential";
 import { OrgLogin } from "./OrgLogin";
-import type { ConnectView } from "../../server/connect";
 
 const openURL = (u: string) => u && window.open(u, "_blank", "noopener");
 
@@ -47,7 +46,7 @@ function ReposLink() {
 
 /** 憑證是組織的,這裡只看狀態(OrgCredentialRow);追蹤的 repo 照常 */
 function GitHubPane() {
-  const [gh, err] = useView<GitHubView & ConnectView>("github", ["connections"]);
+  const { data: gh, error: err } = useQuery(githubQuery, { topics: ["connections"] });
   return (
     <>
       <Section header="GitHub" icon="chevron.left.forwardslash.chevron.right"
@@ -72,9 +71,9 @@ function GitHubRepos({ gh }: { gh: GitHubView }) {
   const editable = gh.canEdit !== false; // 只有組織管理員能改組織設定
   const addRepo = async () => {
     try {
-      await action("github_add_repo", { repo: newRepo.trim() });
+      await addGithubRepo(newRepo.trim());
       setNewRepo(""); setRepoError(undefined);
-      action("github_refresh").catch(() => undefined);
+      refreshGithub().catch(() => undefined);
     } catch (e: any) { setRepoError(String(e?.message ?? e)); }
   };
   return (
@@ -85,7 +84,7 @@ function GitHubRepos({ gh }: { gh: GitHubView }) {
           <SIcon name="shippingbox" size={13} className="muted" />
           <span className="grow ellipsis">{r}</span>
           <button className="btn small link" onClick={() => openURL(`https://github.com/${r}`)}>在 GitHub 打開</button>
-          {editable && <button className="btn small danger" onClick={() => run(() => action("github_remove_repo", { repo: r }))}>停止追蹤</button>}
+          {editable && <button className="btn small danger" onClick={() => run(() => removeGithubRepo(r))}>停止追蹤</button>}
         </Row>
       ))}
       {editable && <Row>
@@ -102,7 +101,7 @@ function GitHubRepos({ gh }: { gh: GitHubView }) {
 // MARK: - GitLab
 
 function GitLabPane() {
-  const [gl, err] = useView<GitLabView & ConnectView>("gitlab", ["connections"]);
+  const { data: gl, error: err } = useQuery(gitlabQuery, { topics: ["connections"] });
   return (
     <>
       <Section header="GitLab(公司自架)" icon="chevron.left.forwardslash.chevron.right"
@@ -115,7 +114,6 @@ function GitLabPane() {
       <ErrorText>{gl ? err : undefined}</ErrorText>
       {gl && (
         <>
-          <InsecureBanner gl={gl} />
           {/* key:伺服器設定從後端更新時重設表單;只有組織管理員能改網址 */}
           {gl.canEdit === false
             ? <Section header="GitLab 伺服器"><Row><span className="mono">{gl.baseURL || "還沒設定"}</span></Row></Section>

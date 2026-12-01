@@ -1,9 +1,9 @@
-// 組織的整合憑證狀態(核心 GET /api/orgs/{org}/integrations/credentials;只有 metadata,沒有 token)。給 github.ts、gitlab.ts、gcp.ts 用。
-// 組織管理員在畫面設定、刪除、重新驗證(org_credential_set / _delete / _test → POST credentials/{kind}[/delete|/test])。
+// 組織的整合憑證狀態(核心 GET /api/orgs/{org}/integrations/credentials;只有 metadata,沒有 token)。github.ts、gitlab.ts 與各 plugin 共用。
+// 組織管理員在畫面設定、刪除、重新驗證(POST credentials/{kind}[/delete|/test])。
 // write-only:token、服務帳戶金鑰只往外送,核心沒有任何路由讀得回來;這裡的回傳也只留狀態欄位(不留下任何輸入)。
 // 權限(組織管理員)、先驗證才存、沒有 OMIXOR_SECRET_KEY 回 503 都由核心判斷。
-import type { Call } from "./adapter.ts";
 import { ApiError } from "../lib/http.ts";
+import { changed, get, post } from "./client.ts";
 import { pick, seg, type Args } from "./args.ts";
 import { pluginCredentialKind } from "../modules/registry.ts";
 
@@ -18,15 +18,17 @@ export type OrgCredential = {
   needsReauth?: boolean;
 };
 
+const listCredentials = async (): Promise<OrgCredential[]> => (await get("/integrations/credentials")) ?? [];
+const stateIn = (list: OrgCredential[], kind: string): OrgCredential => list.find((c) => c.kind === kind) ?? { kind, configured: false };
+
 /** 三種平台的狀態(核心沒回的那種 = 沒設定) */
-export async function credentialStates(call: Call): Promise<Record<CredentialKind, OrgCredential>> {
-  const list: OrgCredential[] = (await call.get("/integrations/credentials")) ?? [];
-  const of = (kind: CredentialKind): OrgCredential => list.find((c) => c.kind === kind) ?? { kind, configured: false };
-  return { github: of("github"), gitlab: of("gitlab"), gcp: of("gcp") };
+export async function credentialStates(): Promise<Record<CredentialKind, OrgCredential>> {
+  const list = await listCredentials();
+  return { github: stateIn(list, "github"), gitlab: stateIn(list, "gitlab"), gcp: stateIn(list, "gcp") };
 }
 
-/** 會改資料的名稱(adapter.ts 的 WRITES) */
-export const CREDENTIAL_WRITES = ["org_credential_set", "org_credential_delete", "org_credential_test"];
+/** 一個種類的憑證狀態(plugin 用;沒設定時只有 kind 與 configured = false) */
+export const credentialState = async (kind: string): Promise<OrgCredential> => stateIn(await listCredentials(), kind);
 
 // *_app:瀏覽器授權要用的應用程式(client id 與 secret 的 JSON,見 connect.ts)
 const APP_KINDS = ["github_app", "gitlab_app", "gcp_app"];
@@ -50,9 +52,9 @@ export function credentialBody(kind: string, args: Args): Args {
   return { method: spec?.methodOf?.(token) ?? spec?.method ?? "pat", token };
 }
 
-function kindOf(args: Args): string {
-  if (typeof args.kind !== "string" || !(KINDS.includes(args.kind) || pluginCredentialKind(args.kind))) throw new ApiError("不認得的憑證種類", 400);
-  return args.kind;
+function checkKind(kind: string): string {
+  if (!(KINDS.includes(kind) || pluginCredentialKind(kind))) throw new ApiError("不認得的憑證種類", 400);
+  return kind;
 }
 
 // 應用程式憑證的格式錯誤(core/modules/integrations/oauth_app.go 的 data.reason)。畫面是分開的欄位,不提 JSON
@@ -74,19 +76,17 @@ function appCredentialError(e: unknown): never {
   throw e;
 }
 
-/** 不認得的名稱回 undefined。回傳只有狀態(pick),不帶任何送出去的內容 */
-export async function credentialTool(call: Call, name: string, args: Args): Promise<unknown> {
-  const status = (r: any) => pick(r ?? {}, STATUS_FIELDS);
-  switch (name) {
-    case "org_credential_set": {
-      const kind = kindOf(args);
-      return status(await call.post(`/integrations/credentials/${seg(kind)}`, credentialBody(kind, args)).catch(appCredentialError));
-    }
-    case "org_credential_delete": return status(await call.post(`/integrations/credentials/${seg(kindOf(args))}/delete`));
-    case "org_credential_test": return status(await call.post(`/integrations/credentials/${seg(kindOf(args))}/test`));
-  }
-  return undefined;
+/** 回傳只有狀態(pick),不帶任何送出去的內容 */
+const status = (r: unknown): OrgCredential => pick((r ?? {}) as Args, STATUS_FIELDS) as OrgCredential;
+async function write(kind: string, rest: string, body: () => unknown): Promise<OrgCredential> {
+  return status(await changed(post(`/integrations/credentials/${seg(checkKind(kind))}${rest}`, body())));
 }
+
+export type CredentialInput = { token?: string; serviceAccountJson?: string };
+/** 核心先向平台驗證,驗證不過不存 */
+export const setCredential = (kind: string, input: CredentialInput) => write(kind, "", () => credentialBody(kind, input)).catch(appCredentialError);
+export const deleteCredential = (kind: string) => write(kind, "/delete", () => ({}));
+export const testCredential = (kind: string) => write(kind, "/test", () => ({}));
 
 /** 失敗的說明:沒有加密金鑰(503)講清楚是伺服器維運要設;其他用核心的固定句子 */
 export function credentialErrorText(e: unknown): string {
@@ -103,9 +103,3 @@ export const credentialInputLabel = (kind: string): string => (kind === "gcp" ? 
 /** JSON 輸入框的提示(內容不回顯):gcp 是服務帳戶金鑰,plugin 的種類用它登記的 placeholder */
 export const credentialPlaceholder = (kind: string): string =>
   `${kind === "gcp" ? "貼上服務帳戶金鑰的 JSON" : pluginCredentialKind(kind)?.placeholder ?? "貼上 JSON"}(內容不會顯示)`;
-
-/** 一個種類的憑證狀態(plugin 用;沒設定時只有 kind 與 configured = false) */
-export async function credentialState(call: Call, kind: string): Promise<OrgCredential> {
-  const list: OrgCredential[] = (await call.get("/integrations/credentials")) ?? [];
-  return list.find((c) => c.kind === kind) ?? { kind, configured: false };
-}

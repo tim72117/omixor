@@ -1,7 +1,8 @@
 // 執行日誌頁籤上方:回報過的 runner(使用者自己電腦上的 omixor-runner)、遠端控制與各角色的設定(RunnerSettings.tsx)。
 // 暫停、停止:擁有者或組織管理員;恢復、啟動:只有擁有者,而且那台電腦在本機打開允許遠端啟動。指令下次回報時(約 10 秒)才會取走。
 import { useState } from "react";
-import { action, useRun } from "../../api";
+import { useRun } from "../../api";
+import { sendRunnerCommand } from "../../server/runners";
 import { Card } from "../../components/Card";
 import { useConfirm } from "../../components/Confirm";
 import { EmptyState } from "../../components/EmptyState";
@@ -39,7 +40,7 @@ function RunnerRow({ r, openTask }: { r: RunnerInfo; openTask: (taskId: string) 
   const confirmStart = (t: AgentTask, reason?: string) => setStarting({ taskId: t.id, reason });
   const actions = runnerActions(r);
   const send = (name: RunnerCommandAction, task?: string, digest?: string) =>
-    run(() => action("runner_command", { runner: r.id, action: name, ...(task ? { taskId: task } : {}), ...(digest ? { digest } : {}) }));
+    run(() => sendRunnerCommand(r.id, { action: name, ...(task ? { taskId: task } : {}), ...(digest ? { digest } : {}) }));
   const click = (name: RunnerCommandAction) => {
     if (name === "stop") {
       confirm({ title: `停止 ${r.taskId}?任務會回報「需要協助」(人工停止)。`, buttons: [{ label: "停止", danger: true, onClick: () => void send("stop", r.taskId) }] });

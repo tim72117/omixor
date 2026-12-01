@@ -1,6 +1,6 @@
 // ⌘K 指令面板裡只有範例資料的項目:服務、伺服器、自動化流程(原本在 assistant/CommandPalette.tsx)。
 // 掛回去:CommandPalette 的清單併入這些項目(功能開關與頁面的過濾在 CommandPalette 做)。
-import { useView } from "../../api";
+import { useView } from "../sampleStubs";
 import type { Entry } from "./CommandPalette";
 import { arr, type Automation, type Server, type Service } from "../../models";
 
