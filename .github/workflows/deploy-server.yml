@@ -5,6 +5,7 @@
 #   - 授權:omixor 自己管(core/service 與 core/api):evoleap 登入只用來證明身分,換 omixor 自己的 token;
 #     使用者名單、token、操作紀錄存在 omixor 資料庫;第一位管理員的 email 是 repo variable OMIXOR_ADMIN_BOOTSTRAP_EMAIL
 #     (不是機密;只在使用者表是空的時候用,沒設就不會自動建立管理員)
+#   - OMIXOR_UI_DIR=/ui 開啟 /console/ 網頁操作畫面(要有 OMIXOR_PUBLIC_URL;整合憑證要另外設 OMIXOR_SECRET_KEY)。
 name: Deploy omixor server
 
 #   - 觸發:只有推 v* tag 才部署(例如 git tag v0.2.0 && git push origin v0.2.0);推 main 只跑 test.yml 的測試,不部署。
@@ -107,7 +108,7 @@ jobs:
             --max-instances=1 \
             --add-cloudsql-instances=$CLOUDSQL_INSTANCE \
             --set-secrets=OMIXOR_DATABASE_URL=OMIXOR_DATABASE_URL:latest \
-            --set-env-vars="EVOLEAP_URL=https://evoleap.io,OMIXOR_PUBLIC_URL=https://omixor.io,OMIXOR_ADMIN_BOOTSTRAP_EMAIL=${{ vars.OMIXOR_ADMIN_BOOTSTRAP_EMAIL }}"
+            --set-env-vars="EVOLEAP_URL=https://evoleap.io,OMIXOR_PUBLIC_URL=https://omixor.io,OMIXOR_UI_DIR=/ui,OMIXOR_ADMIN_BOOTSTRAP_EMAIL=${{ vars.OMIXOR_ADMIN_BOOTSTRAP_EMAIL }}"
 
       - name: Health check
         run: |
