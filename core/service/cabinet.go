@@ -47,6 +47,13 @@ type DocPatch struct {
 	Section    *string   `json:"section,omitempty"`
 	Tab        *string   `json:"tab,omitempty"`
 	Tags       *[]string `json:"tags,omitempty"`
+	// BaseVersion 讀到的內文版本(選填),只在整份覆寫(給 Body)時檢查:和目前版本不同回 409,不寫入;沒給 = 直接覆寫
+	BaseVersion string `json:"baseVersion,omitempty"`
+}
+
+// docOverwriteConflict 整份覆寫的版本不符
+func docOverwriteConflict(id, current, base string) error {
+	return fail(409, "%s 已經被改過(目前版本 %s,你讀到的是 %s):請重讀文件再改", id, current, base)
 }
 
 // CabinetImport 第一次搬資料用(例如 omixor-web 本機舊的 cabinet-layout.json、cabinet.json)。
@@ -386,6 +393,14 @@ func (s *Service) updateDocLocked(p *model.Principal, g *model.Agent, org, id st
 			return nil, fail(403, "%s沒有權限寫入「%s」", g.Name, s.docPlace(org, cur.Project, l, cur.Section, cur.TabPath()))
 		}
 	}
+	// 整份覆寫帶了版本:先比對(放在權限檢查之後);寫入時 store 再以讀到的內文當條件,
+	// 別的實例在讀寫之間改了內文時這次覆寫不寫入。只保護帶版本的整份覆寫:沒帶版本、附加、局部修改的寫入沒有這個條件
+	checkBase := in.BaseVersion != "" && in.Body != nil
+	if checkBase {
+		if ver := model.DocVersion(cur.Body); ver != in.BaseVersion {
+			return nil, docOverwriteConflict(cur.ID, ver, in.BaseVersion)
+		}
+	}
 	d := cur.Clone()
 	// 搬到別的專案:目標專案要存在,結構要有對應的區塊與頁籤(沒給 Section 時沿用原本的位置)
 	if in.Project != nil {
@@ -443,7 +458,19 @@ func (s *Service) updateDocLocked(p *model.Principal, g *model.Agent, org, id st
 		return &d, nil
 	}
 	d.UpdatedAt = s.mt()
-	if err := s.Store.UpdateDoc(org, d); err != nil {
+	if checkBase {
+		err = s.Store.UpdateDocIfBody(org, d, cur.Body)
+		if errors.Is(err, store.ErrVersionConflict) { // 讀完之後別的實例改過內文
+			latest, e := s.Store.GetDoc(org, d.ID)
+			if e != nil {
+				return nil, e
+			}
+			return nil, docOverwriteConflict(d.ID, model.DocVersion(latest.Body), in.BaseVersion)
+		}
+	} else {
+		err = s.Store.UpdateDoc(org, d)
+	}
+	if err != nil {
 		return nil, err
 	}
 	detail := map[string]any{"id": d.ID}

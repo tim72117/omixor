@@ -102,6 +102,15 @@ func (p *PG) CreateDoc(org string, d model.CabinetDoc) (model.CabinetDoc, error)
 }
 
 func (p *PG) UpdateDoc(org string, d model.CabinetDoc) error {
+	return p.updateDoc(org, d, nil)
+}
+
+func (p *PG) UpdateDocIfBody(org string, d model.CabinetDoc, oldBody string) error {
+	return p.updateDoc(org, d, &oldBody)
+}
+
+// updateDoc oldBody 非 nil 時只在目前內文等於它才寫(同時更新的第二筆會在列鎖放開後重新判斷條件)
+func (p *PG) updateDoc(org string, d model.CabinetDoc, oldBody *string) error {
 	c, cancel := ctx()
 	defer cancel()
 	tx, err := p.pool.Begin(c)
@@ -110,11 +119,20 @@ func (p *PG) UpdateDoc(org string, d model.CabinetDoc) error {
 	}
 	defer tx.Rollback(c)
 	tag, err := tx.Exec(c, `update omixor_docs set title = $3, body = $4, section = $5, tab = $6, author = $7, updated_at = $8, project = $9, split_at = now()
-		where org = $1 and id = $2`, org, d.ID, d.Title, d.Body, d.Section, d.Tab, IDOrNil(d.Author), secs(d.UpdatedAt.Time), d.Project)
+		where org = $1 and id = $2 and ($10::text is null or body = $10)`, org, d.ID, d.Title, d.Body, d.Section, d.Tab, IDOrNil(d.Author), secs(d.UpdatedAt.Time), d.Project, oldBody)
 	if err != nil {
 		return fkErr(err)
 	}
 	if tag.RowsAffected() == 0 {
+		if oldBody != nil {
+			var exists bool
+			if err := tx.QueryRow(c, `select exists(select 1 from omixor_docs where org = $1 and id = $2)`, org, d.ID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return ErrVersionConflict
+			}
+		}
 		return ErrNotFound
 	}
 	if err := replaceDocTags(c, tx, org, d.ID, d.Tags); err != nil {

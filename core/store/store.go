@@ -252,6 +252,9 @@ type Store interface {
 	// CreateDoc 指定新的 id(DOC-<最大號碼+1>)並放在最前面,回傳存好的
 	CreateDoc(org string, d model.CabinetDoc) (model.CabinetDoc, error)
 	UpdateDoc(org string, d model.CabinetDoc) error // 整筆取代(含 Project;位置不變)
+	// UpdateDocIfBody 同 UpdateDoc,但只在目前內文仍是 oldBody 時寫入(比對與寫入是同一個語句);
+	// 內文已經不同回 ErrVersionConflict,文件不存在回 ErrNotFound
+	UpdateDocIfBody(org string, d model.CabinetDoc, oldBody string) error
 	DeleteDoc(org, id string) error
 	// ImportDocs 第一次搬資料用:保留 id、作者與時間;list 是新的在前;組織已經有文件就回錯誤
 	ImportDocs(org string, list []model.CabinetDoc) (int, error)

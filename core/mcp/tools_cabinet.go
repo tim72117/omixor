@@ -644,6 +644,7 @@ func RegisterCabinetTools(s *Server) {
 			p.Title = title
 			if b, ok := c.Args.RawString("body"); ok {
 				p.Body = &b
+				p.BaseVersion = c.Args.Str("base_version") // 整份覆寫:版本不符回 409
 			}
 			if b, ok := c.Args.RawString("append_body"); ok && b != "" {
 				p.AppendBody = &b

@@ -28,7 +28,7 @@ func TestReadOnlyAllowlistPinned(t *testing.T) {
 		t.Fatalf("唯讀工具名單變了:\n得到 %v\n要   %v", got, wantReadOnly)
 	}
 	// 唯讀工具一定是管理端點有的工具(OAuth 只連管理端點);規格裡標了 readOnlyHint=false 的工具(寫入工具)不能在名單裡,
-	// 例外 flowchart_render(只畫圖;存檔的 save 參數在端點被擋)
+	// 例外 flowchart_render(只畫圖;唯讀授權的 save 參數在端點被擋)
 	defs := map[string]map[string]any{}
 	for _, d := range mcp.CoreToolDefs() {
 		m := d.(map[string]any)

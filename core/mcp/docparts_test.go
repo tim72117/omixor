@@ -1,6 +1,7 @@
 package mcp_test
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"omixor-core/mcp"
 	"omixor-core/model"
 	"omixor-core/service"
+	"omixor-core/store"
 	"omixor-core/storetest"
 )
 
@@ -125,4 +127,54 @@ func TestDocSaveReturnsVersion(t *testing.T) {
 	u := ok(t, admin, "", "doc_save", map[string]any{"id": id, "body": "# 甲\n\n新\n"})
 	e3 := ok(t, admin, "", "doc_save", map[string]any{"id": id, "base_version": u["version"], "append_to_part": "甲", "content": "尾"})
 	same("edit after full update", e3, id)
+}
+
+// 整份覆寫(body)帶過期的 base_version 回衝突、不寫入;版本相符或沒帶照舊覆寫
+func TestDocOverwriteBaseVersion(t *testing.T) {
+	u := newUni(t)
+	d := callRes(t, u.old, "doc_save", map[string]any{"title": "overwrite", "section": "docs", "body": "v1"}).obj(t)
+	id, v1 := d["id"].(string), d["version"].(string)
+	save := func(args map[string]any) result {
+		args["id"] = id
+		return callRes(t, u.old, "doc_save", args)
+	}
+	r := save(map[string]any{"body": "v2", "base_version": v1})
+	if r.isErr {
+		t.Fatal(r.all())
+	}
+	v2 := r.obj(t)["version"].(string)
+	stale := save(map[string]any{"body": "v3", "base_version": v1, "title": "stale-title"})
+	if want := id + " 已經被改過(目前版本 " + v2 + ",你讀到的是 " + v1 + ")"; !stale.isErr || !strings.Contains(stale.all(), want) || !strings.Contains(stale.all(), "409") {
+		t.Fatal(stale.all())
+	}
+	got := callRes(t, u.old, "docs", map[string]any{"id": id}).obj(t)
+	if got["body"] != "v2" || got["title"] != "overwrite" {
+		t.Fatal("stale overwrite must not write", got)
+	}
+	if r := save(map[string]any{"body": "v4"}); r.isErr {
+		t.Fatal("without base_version", r.all())
+	}
+	if r := save(map[string]any{"append_body": "tail", "base_version": v1}); r.isErr {
+		t.Fatal("append_body ignores base_version", r.all())
+	}
+	// store 的條件寫入(跨實例的保險):內文不是讀到的那份就不寫
+	cur, err := u.svc.Store.GetDoc("lab", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := cur.Clone()
+	next.Body = "v5"
+	if err := u.svc.Store.UpdateDocIfBody("lab", next, "not-the-body"); !errors.Is(err, store.ErrVersionConflict) {
+		t.Fatal("want conflict", err)
+	}
+	if got, _ := u.svc.Store.GetDoc("lab", id); got.Body != cur.Body {
+		t.Fatalf("conflict must not write: %q", got.Body)
+	}
+	if err := u.svc.Store.UpdateDocIfBody("lab", next, cur.Body); err != nil {
+		t.Fatal(err)
+	}
+	next.ID = "DOC-999999"
+	if err := u.svc.Store.UpdateDocIfBody("lab", next, cur.Body); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("want not found", err)
+	}
 }

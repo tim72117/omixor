@@ -101,9 +101,9 @@
 //	POST /api/orgs/{org}/cabinet/import        {layout?, docs?} 第一次搬資料用(組織管理員;已經有文件就拒絕,已經有結構就略過結構;結構存成未分專案的)
 //	GET  /api/orgs/{org}/docs?project=         專案的文件(新的在前;角色憑證只看到能讀的)
 //	POST /api/orgs/{org}/docs                  {project?, title, body, section, tab?, tags, author?} 新增 → DOC-<n>(組織內唯一;依範本檢查必填欄位)
-//	GET  /api/orgs/{org}/docs/{id}             文件(不用帶 project;project 欄位是所屬專案,未分專案不帶)
+//	GET  /api/orgs/{org}/docs/{id}             文件(不用帶 project;project 欄位是所屬專案,未分專案不帶;多帶 version = 內文版本,POST 修改的回應也有)
 //	GET  /api/orgs/{org}/docs/{id}/template    文件套用的範本 {template: {docId, html, css} | null}(權限同讀文件;只找所在專案與未分專案的範本)
-//	POST /api/orgs/{org}/docs/{id}             {project?, title?, body?, appendBody?, section?, tab?, tags?} 修改;給 section 就是搬移;
+//	POST /api/orgs/{org}/docs/{id}             {project?, title?, body?, appendBody?, section?, tab?, tags?, baseVersion?} 修改;給 section 就是搬移;
 //	                                           給 project 就是搬到那個專案(空字串 = 未分專案;沒給 section 時沿用原本位置,目標專案的結構要有)
 //	  角色的 docAccess:沒有前綴的 key 只適用未分專案;"<專案 id>:<區塊 id 或頁籤網址>" 適用那個專案
 //	POST /api/orgs/{org}/docs/{id}/delete      刪除(成員;角色憑證不行)

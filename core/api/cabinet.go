@@ -63,7 +63,7 @@ func (a *API) cabinetRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET "+dc+"/{id}", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		d, err := a.Svc.GetDoc(p, r.PathValue("org"), r.PathValue("id"))
-		reply(w, d, err)
+		replyDoc(w, d, err)
 	}))
 	mux.HandleFunc("GET "+dc+"/{id}/template", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		t, err := a.Svc.GetDocTemplate(p, r.PathValue("org"), r.PathValue("id"))
@@ -80,7 +80,7 @@ func (a *API) cabinetRoutes(mux *http.ServeMux) {
 			in.Project = &v
 		}
 		d, err := a.Svc.UpdateDoc(p, r.PathValue("org"), r.PathValue("id"), in)
-		reply(w, d, err)
+		replyDoc(w, d, err)
 	}))
 	// 分段讀:{"outline"?, "section"?, "from"?, "to"?, "grep"?, "context"?};回傳大綱或那一部分與版本(見 service.DocRead)
 	mux.HandleFunc("POST "+dc+"/{id}/read", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
@@ -105,6 +105,18 @@ func (a *API) cabinetRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+dc+"/{id}/delete", a.authed(func(w http.ResponseWriter, r *http.Request, p *model.Principal) {
 		reply(w, true, a.Svc.DeleteDoc(p, r.PathValue("org"), r.PathValue("id")))
 	}))
+}
+
+// replyDoc 單一文件的回應(讀取、修改)多帶 version(內文版本,和整份覆寫的 baseVersion 比對用同一個算法)
+func replyDoc(w http.ResponseWriter, d *model.CabinetDoc, err error) {
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	reply(w, struct {
+		*model.CabinetDoc
+		Version string `json:"version"`
+	}{d, model.DocVersion(d.Body)}, nil)
 }
 
 // queryOr 網址參數有給(非空)就用它,否則用 body 的值

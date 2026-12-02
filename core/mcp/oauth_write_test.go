@@ -162,8 +162,61 @@ func TestOAuthWriteForbiddenToolsDenied(t *testing.T) {
 	if !strings.HasPrefix(mcp.OAuthNotAvailableMessage, "This tool is not available over OAuth") {
 		t.Fatal(mcp.OAuthNotAvailableMessage)
 	}
-	// flowchart_render 仍然不能存檔(要存請用 doc_save)
-	if r := callRes(t, u.writeUnified(boss), "flowchart_render", map[string]any{"org": "lab", "save": true, "mermaid": "graph TD; A-->B"}); !r.isErr {
+}
+
+// flowchart_render 的 save:寫入授權和 doc_save 一樣能存(新增、更新);唯讀授權仍被擋、沒有任何效果
+func TestOAuthFlowchartSave(t *testing.T) {
+	u := newUni(t)
+	boss := u.oauthPrincipal(model.User{ID: "u1", Email: "boss@x", Role: "member"}, false)
+	adm := *boss
+	adm.OAuthAdmin = true
+	ro := u.oauthPrincipal(boss.User, true)
+	args := func(org string, save map[string]any) map[string]any {
+		m := map[string]any{"spec": "flowchart TD\n  A --> B", "svg": false, "save": save}
+		if org != "" {
+			m["org"] = org
+		}
+		return m
+	}
+	for _, ep := range []struct {
+		name string
+		h    http.Handler
+		org  string
+	}{
+		{"unified-write", u.writeUnified(boss), "lab"},
+		{"org-write", u.writeAdmin(boss, "lab"), ""},
+		{"unified-admin", u.writeUnified(&adm), "lab"},
+		{"org-admin", u.writeAdmin(&adm, "lab"), ""},
+	} {
+		r := callRes(t, ep.h, "flowchart_render", args(ep.org, map[string]any{"section": "docs", "title": "flow-" + ep.name}))
+		if r.isErr {
+			t.Fatalf("%s: %v", ep.name, r.all())
+		}
+		doc, _ := r.obj(t)["doc"].(map[string]any)
+		id, _ := doc["id"].(string)
+		if id == "" {
+			t.Fatalf("%s: no doc id %v", ep.name, r.all())
+		}
+		// 更新既有文件(docs 讀取 + doc_save 局部修改 + 改標題)
+		if r := callRes(t, ep.h, "flowchart_render", args(ep.org, map[string]any{"id": id, "title": "flow2-" + ep.name})); r.isErr {
+			t.Fatalf("%s update: %v", ep.name, r.all())
+		}
+	}
+	for _, ep := range []struct {
+		name string
+		h    http.Handler
+		org  string
+	}{{"unified-ro", u.writeUnified(ro), "lab"}, {"org-ro", u.writeAdmin(ro, "lab"), ""}} {
+		r := callRes(t, ep.h, "flowchart_render", args(ep.org, map[string]any{"section": "docs", "title": "ro-flow"}))
+		if !r.isErr || !strings.Contains(r.all(), mcp.ReadOnlyMessage+", so it cannot save") {
+			t.Fatalf("%s: %v", ep.name, r.all())
+		}
+	}
+	if all := callRes(t, u.unified, "docs", map[string]any{"org": "lab"}).all(); strings.Contains(all, "ro-flow") || !strings.Contains(all, "flow2-org-admin") {
+		t.Fatal("docs after save:", all)
+	}
+	// wireframe_render 仍不開放給 OAuth
+	if r := callRes(t, u.writeUnified(boss), "wireframe_render", map[string]any{"org": "lab"}); !r.isErr || !strings.Contains(r.all(), mcp.OAuthNotAvailableMessage) {
 		t.Fatal(r)
 	}
 }

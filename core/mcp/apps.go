@@ -95,7 +95,8 @@ var ReadOnlyTools = model.CoreToolSet(func(t model.CoreTool) bool { return t.Rea
 // ReadOnlyMessage 唯讀授權呼叫了不開放的工具時的訊息
 const ReadOnlyMessage = "This connection is read-only"
 
-// readOnlyGuard 唯讀授權的呼叫檢查:flowchart_render 只能「畫」,不能存文件(save)
+// readOnlyGuard 唯讀授權(mcp:read)的呼叫檢查:flowchart_render 只能「畫」,不能存文件(save)。
+// 寫入授權(mcp:write、mcp:admin)不套用:它的 save 走巢狀的 docs / doc_save(RunNested 套用同一組 Allow / Guard),授權和直接呼叫 doc_save 一樣
 func readOnlyGuard(name string, args map[string]any) error {
 	if name == "flowchart_render" {
 		if v, ok := args["save"]; ok && v != nil && v != false {
@@ -207,20 +208,12 @@ func restrictReadOnly(h Hooks) Hooks {
 }
 
 // restrictOAuthWrite 讀寫授權(mcp:write)的限制:開放 ReadOnlyTools ∪ OAuthWriteTools(額外掛上來的工具也不開放);其他工具回 OAuthNotAvailableMessage;
-// readOnlyGuard 照舊套用(flowchart_render 仍不能 save:要存文件請用 doc_save)。原本的 Allow / Guard 仍然先生效。
+// 原本的 Allow / Guard 照舊生效;不套 readOnlyGuard(flowchart_render 可以 save,等同呼叫白名單裡的 doc_save)。
 // 身分的權限上限不在這裡:Principal.ServerAdmin 對這個身分是 false,寫入走 service 的授權表
 func restrictOAuthWrite(h Hooks) Hooks {
-	allow, guard := h.Allow, h.Guard
+	allow := h.Allow
 	h.Allow = func(name string) bool {
 		return (IsReadOnlyTool(name) || OAuthWriteTools[name]) && (allow == nil || allow(name))
-	}
-	h.Guard = func(name string, args map[string]any) error {
-		if guard != nil {
-			if err := guard(name, args); err != nil {
-				return err
-			}
-		}
-		return readOnlyGuard(name, args)
 	}
 	h.Deny = func(name string) string {
 		if OAuthAdminTools[name] {

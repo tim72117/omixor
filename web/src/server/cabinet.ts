@@ -39,7 +39,9 @@ export const projectCabinetQuery = paramQuery("projectCabinet", cabinetWithProje
 
 const one = (id: string, rest = "") => `/docs/${seg(id)}${rest}`;
 
-export const getDoc = async (id: string): Promise<CabinetDoc | null> => doc(await orNull(get(one(id))));
+/** 單一文件的讀取多帶內文版本(整份覆寫時當 baseVersion) */
+export type DocContent = CabinetDoc & { version?: string };
+export const getDoc = async (id: string): Promise<DocContent | null> => doc(await orNull(get(one(id))));
 
 /** 文件套用的範本(沒有 = null,畫面照 Markdown 顯示);整頁 HTML 由畫面產生(lib/docPage.ts) */
 export const docTemplate = async (id: string): Promise<{ template: DocPageTemplate | null }> =>
@@ -48,9 +50,9 @@ export const docTemplate = async (id: string): Promise<{ template: DocPageTempla
 export type NewDoc = { project?: string; title: string; body: string; section: string; tab?: string; tags?: string[] };
 export const createDoc = (input: NewDoc) => changed(post("/docs", pick(input, ["project", "title", "body", "section", "tab", "tags"])).then(doc));
 
-/** 給 project 就是搬到那個專案(空字串 = 未分專案) */
-export type DocChange = { title?: string; body?: string; section?: string; tab?: string; tags?: string[]; project?: string };
-export const updateDoc = (id: string, change: DocChange) => changed(post(one(id), pick(change, ["title", "body", "section", "tab", "tags", "project"])).then(doc));
+/** 給 project 就是搬到那個專案(空字串 = 未分專案);baseVersion 只在給 body 時有用:別人改過核心回 409,不寫入 */
+export type DocChange = { title?: string; body?: string; section?: string; tab?: string; tags?: string[]; project?: string; baseVersion?: string };
+export const updateDoc = (id: string, change: DocChange) => changed(post(one(id), pick(change, ["title", "body", "section", "tab", "tags", "project", "baseVersion"])).then(doc));
 
 /** 已經不在了不算錯 */
 export const deleteDoc = (id: string) => changed(orNull(post(one(id, "/delete"))).then(() => null));

@@ -238,16 +238,16 @@ func CoreToolDefs() []any {
 			"Creates a document (no id) or modifies one (with id). The content is plain text/Markdown, placed in the given section and tab. The signature is the caller (on the agent endpoint, the credential's agent, which can write only to locations where the agent has read-write access). "+
 				"Projects: when creating, project is the project to put it in (omitted = no project), and section and tab are resolved against that project's structure; when modifying, giving project moves the document to that project (empty string = move back to no project; without section the original section and tab are kept, and the target project must have them), omitted = no move. "+
 				"The body may start with fields (one key: value per line between ---); kind is the document type: when a matching template exists (a document with kind: template and for: <type>, containing an ```html layout and ```css styles), the page is rendered by the template, and the template's required fields are also checked before saving. "+
-				"When modifying long documents, prefer partial edits (choose one of edits, replace_part, append_to_part; no need to send the full text); the response contains only the changed lines and the new version. Every successful save (create, full update, partial edit) returns the new version, which can be passed as base_version to the next partial edit without re-reading.", false,
+				"When modifying long documents, prefer partial edits (choose one of edits, replace_part, append_to_part; no need to send the full text); the response contains only the changed lines and the new version. Every successful save (create, full update, partial edit) returns the new version, which can be passed as base_version to the next partial edit or full overwrite (body) without re-reading.", false,
 			obj(map[string]any{
 				"append_body": pStr("Text to append after the body"),
-				"body":        pStr("Replaces the body (Markdown)"),
+				"body":        pStr("Replaces the body (Markdown); pass base_version so that newer changes by others are not overwritten"),
 				"edits": map[string]any{"type": "array", "description": "Partial edit: string replacements applied in order; old must occur exactly once in the full text (or set all); if any one fails, nothing is changed",
 					"items": obj(map[string]any{"old": pStr("Original text to be replaced (include surrounding context to make it unique)"), "new": pStr("The new text"), "all": pBool("Replace every occurrence")}, "old", "new")},
 				"replace_part":   pStr("Partial edit: replaces this whole part (outline id or title), keeping the heading line; put the content in content"),
 				"append_to_part": pStr("Partial edit: append at the end of this part (outline id or title); put the content in content; if it carries its own heading, a new section is inserted after this part"),
 				"content":        pStr("Content for replace_part and append_to_part (Markdown)"),
-				"base_version":   pStr("For partial edits, pass the version you read: when the version does not match, edits is applied again on the latest body, while replace_part and append_to_part are rejected"),
+				"base_version":   pStr("The version you read (optional). With body (full overwrite), a mismatched version is rejected with a conflict and nothing is written. For partial edits, when the version does not match, edits is applied again on the latest body, while replace_part and append_to_part are rejected. Ignored when only appending (append_body) or changing title, tags or location"),
 				"id":             pStr("Id of the document to modify; omit when creating"),
 				"project":        pStr(projectParam + "; when creating, the project to put it in; when modifying, giving it moves the document to this project (empty string = no project)"),
 				"section":        pStr("Section id or name (required when creating, or give only tab)"),

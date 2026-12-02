@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useRun } from "../../api";
 import { agentsQuery } from "../../server/agents";
-import { createDoc, deleteDoc, docTemplate, getDoc, projectCabinetQuery, updateDoc } from "../../server/cabinet";
+import { createDoc, deleteDoc, docTemplate, getDoc, projectCabinetQuery, updateDoc, type DocContent } from "../../server/cabinet";
 import { AgentAvatar, AuthorIcon } from "../../components/Avatar";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { EmptyState } from "../../components/EmptyState";
@@ -23,7 +23,9 @@ import type { SectionProps } from "../index";
 import { useIsOrgAdmin } from "../development/issueApi";
 import { CabinetLayoutEditor } from "./CabinetLayoutEditor";
 import { layoutHint } from "./layoutSource";
+import { DocConflict } from "./DocConflict";
 import { DocFrame } from "./DocFrame";
+import { loadEditBase, saveEdit, type EditBase } from "./docEdit";
 import { ProjectBar, projectLabel } from "./ProjectBar";
 import css from "./cabinet.module.css";
 
@@ -198,13 +200,25 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
   }, [doc.id, doc.body, version]);
   const fm = frontMatter(doc.body);
   const dir = useDirectory();
-  const [editing, setEditing] = useState(false);
+  // 開始編輯時讀到的內容與版本(有值 = 編輯中);之後畫面重讀不會改它
+  const [base, setBase] = useState<EditBase>();
+  const [conflict, setConflict] = useState<DocContent>();
+  const editing = !!base;
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [confirmDel, setConfirmDel] = useState(false);
   const [moving, setMoving] = useState(false);
   const { busy, error, run } = useRun();
-  const save = () => run(async () => { await updateDoc(doc.id, { title, body }); setEditing(false); });
+  const startEdit = () => run(async () => {
+    const b = await loadEditBase(doc.id);
+    setTitle(b.title); setBody(b.body); setConflict(undefined); setBase(b);
+  });
+  const stopEdit = () => { setBase(undefined); setConflict(undefined); };
+  const save = (overwrite?: string) => run(async () => {
+    if (!base) return;
+    const latest = await saveEdit(doc.id, base, { title, body }, overwrite);
+    if (latest) setConflict(latest); else stopEdit();
+  });
   const del = () => run(async () => { await deleteDoc(doc.id); onDeleted(); });
   return (
     <div className={css.doc}>
@@ -214,12 +228,12 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
         <div className="actions">
         {editing ? (
           <>
-            <button className="btn" onClick={() => setEditing(false)}>取消</button>
-            <button className="btn primary" disabled={!title.trim() || busy} onClick={save}>儲存</button>
+            <button className="btn" onClick={stopEdit}>取消</button>
+            <button className="btn primary" disabled={!title.trim() || busy} onClick={() => save()}>儲存</button>
           </>
         ) : (
           <>
-            <button className="btn" onClick={() => { setTitle(doc.title); setBody(doc.body); setEditing(true); }}>編輯</button>
+            <button className="btn" disabled={busy} onClick={startEdit}>編輯</button>
             <button className="btn" title="搬到別的專案(或未分專案)" onClick={() => setMoving(true)}><Icon name="square.stack.3d.up" size={12} />搬到專案</button>
             <button className="btn danger" onClick={() => setConfirmDel(true)}>刪除</button>
           </>
@@ -235,6 +249,7 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
         <span className="caption muted">{relative(doc.updatedAt)}</span>
       </div>
       <ErrorText>{error}</ErrorText>
+      {conflict && <DocConflict latest={conflict} busy={busy || !title.trim()} onOverwrite={() => save(conflict.version)} />}
       <div className="divider" />
       {editing ? <AutoTextarea monospace minRows={12} maxRows={30} value={body} onChange={setBody} />
         : template ? <DocFrame body={doc.body} template={template} />
