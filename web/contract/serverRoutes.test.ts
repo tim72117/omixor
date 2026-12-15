@@ -96,7 +96,7 @@ const DOMAINS: Record<string, Domain<any>> = {
     cabinetContent: ["PRJ-1"], cabinetWithProjects: [""], projectCabinetQuery: ["PRJ-1"], getDoc: ["DOC-1"], docTemplate: ["DOC-1"],
     createDoc: [{ title: "t", body: "b", section: "s" }], updateDoc: ["DOC-1", { title: "t" }], deleteDoc: ["DOC-1"], saveCabinetLayout: [{ layout: [], expectedVersion: 0 }],
   }),
-  chain: domain(chain, { chainOverview: [], saveChain: [[]] }),
+  chain: domain(chain, { getChain: [], chainOverview: [], saveChain: [[]] }),
   channels: domain(channels, {
     listChannels: [], channelBadges: [], channelOverview: [], createChannel: [{ name: "n" }], updateChannel: ["C-1", { name: "n" }],
     changeChannelMembers: ["C-1", { add: [] }], channelMessages: ["C-1", { limit: 1 }], postMessage: ["C-1", "x"], markChannelRead: ["C-1", "M-1"],

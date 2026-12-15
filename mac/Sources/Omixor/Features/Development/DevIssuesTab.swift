@@ -295,7 +295,7 @@ private struct IssueDetail: View {
                     Text("更新 ") + Text(issue.updatedAt, format: .relative(presentation: .named))
                 }
                 if !issue.source.isEmpty { Label(issue.source, systemImage: "scope") }
-                if let url = URL(string: issue.link), url.scheme?.hasPrefix("http") == true {
+                if let url = SafeLink.url(issue.link) {
                     Link(destination: url) { Label(url.host ?? issue.link, systemImage: "link") }
                 }
             }
@@ -477,9 +477,7 @@ struct MarkdownText: View {
     }
 
     private func inline(_ s: String) -> Text {
-        let a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(s)
-        return Text(a)
+        Text(SafeLink.inlineMarkdown(s))
     }
 }
 

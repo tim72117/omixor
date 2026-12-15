@@ -528,8 +528,11 @@ func (s *Service) RemoveMember(p *model.Principal, org, email string) error {
 	if err != nil {
 		return fail(404, "找不到 %s", email)
 	}
-	if err := s.Store.RemoveMember(org, u.ID); err != nil {
-		return fail(404, "%s 不是組織 %s 的成員", email, org)
+	if err := s.removeMemberAndRelease(p, org, u); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return fail(404, "%s 不是組織 %s 的成員", email, org)
+		}
+		return err
 	}
 	s.agents.mu.Lock()
 	s.pruneChainNode(org, u.ActorID) // 組織鏈、頻道的成員是 actor id
@@ -538,6 +541,20 @@ func (s *Service) RemoveMember(p *model.Principal, org, email string) error {
 	s.dropProjectMemberships(p, org, u.ActorID) // 專案成員資格也清掉(再加回組織不會自動恢復受限專案的權限)
 	s.Audit(p, "member.remove", org, map[string]any{"email": u.Email})
 	return nil
+}
+
+// removeMemberAndRelease 退回他在這個組織領走的任務(角色憑證在他手上,不撤銷的話移出後還能用角色身分讀寫),再移除成員。
+// 先退回再移除:退回失敗時成員還在,可以重試。不是成員回 store.ErrNotFound,什麼都不動(伺服器管理員非成員也能領任務)
+func (s *Service) removeMemberAndRelease(p *model.Principal, org string, u *model.User) error {
+	s.agents.mu.Lock()
+	defer s.agents.mu.Unlock()
+	if _, err := s.Store.MemberRole(org, u.ID); err != nil {
+		return err
+	}
+	if err := s.releaseTasksClaimedBy(p, u, org, removedMemberRelease); err != nil {
+		return err
+	}
+	return s.Store.RemoveMember(org, u.ID)
 }
 
 // EnsureOrgsForIssues 啟動時:已經有 Issue 但還沒有組織紀錄的(從前沒有組織表時存的),補建組織

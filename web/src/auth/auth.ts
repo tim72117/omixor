@@ -1,6 +1,7 @@
 // 網頁版登入:omixor server 的 evoleap(server/webauth.go)與 LDAP 帳號密碼(login(),server/webauth_ldap.go)。
 import { useEffect, useState } from "react";
 import { CSRF_HEADERS } from "../lib/http.ts";
+import { nextAuthStatus } from "./authStatus.ts";
 import { parseAuthResponse } from "./loginError";
 import { setLoginNotice } from "./loginNotice.ts";
 import { canCreateOrg } from "./orgRights.ts";
@@ -8,7 +9,7 @@ import { setCapabilities, type Capabilities } from "../server/scope";
 
 /** serverAdmin:真正的伺服器管理員;只用來決定畫面顯示「新增組織」 */
 export type AuthUser = { id: string; name: string; email?: string; serverAdmin?: boolean };
-// denied:有 session 但不能用的原因;unavailable:暫時查不出能不能用(仍是登入中)
+// denied:有 session 但不能用的原因;unavailable:暫時查不出能不能用(原本已登入的話 loggedIn 保持 true,見 authStatus.ts)
 // methods:可用的登入方式;capabilities:有後端的畫面
 export type AuthStatus = { methods?: string[]; capabilities?: Capabilities; loggedIn: boolean; user?: AuthUser; denied?: string; unavailable?: string };
 
@@ -28,7 +29,7 @@ export function onLoginChange(f: (loggedIn: boolean) => void): () => void {
 
 export async function refreshAuth(): Promise<AuthStatus> {
   const r = await fetch("/api/auth/web/status");
-  const next = (await r.json()) as AuthStatus;
+  const next = nextAuthStatus(current, (await r.json()) as AuthStatus);
   const id = next.loggedIn ? next.user?.id ?? "" : "";
   // 同一個分頁換了人登入:整頁重新載入,不能沿用上一個人的快取(view 快取、他選的組織)
   if (id && seenUser && id !== seenUser) {

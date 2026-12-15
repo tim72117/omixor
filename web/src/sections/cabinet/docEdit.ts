@@ -3,6 +3,7 @@
 // 存檔只送改過的欄位;改了內文就帶基準版本,伺服器發現別人改過回 409,不寫入。
 import { ApiError } from "../../lib/http.ts";
 import { getDoc, updateDoc, type DocChange, type DocContent } from "../../server/cabinet.ts";
+import type { CabinetDoc } from "../../models/domain.ts";
 
 export type EditBase = { title: string; body: string; version?: string };
 export type EditText = { title: string; body: string };
@@ -43,4 +44,13 @@ export async function saveEdit(id: string, base: EditBase, text: EditText, overw
     if (latest.version === change.baseVersion) throw e; // 版本沒變:是別的原因
     return latest;
   }
+}
+
+/**
+ * 右側要顯示哪一份文件。editing 是編輯中那份最後看到的樣子:清單裡沒有它了(被刪除、搬走、看不到了)
+ * 還是顯示它(gone),編輯器不能卸載,打的內容才不會消失。
+ */
+export function detailDoc(docs: CabinetDoc[], selected: string | undefined, editing: CabinetDoc | undefined): { doc?: CabinetDoc; gone: boolean } {
+  const doc = docs.find((d) => d.id === (editing?.id ?? selected));
+  return doc || !editing ? { doc, gone: false } : { doc: editing, gone: true };
 }

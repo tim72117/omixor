@@ -84,6 +84,11 @@ var Efforts = model.RunnerEfforts
 // fileTools 有工作資料夾時給的檔案工具(allowBash 再加 Bash)
 var fileTools = []string{"Read", "Glob", "Grep", "Edit", "Write"}
 
+// fileRules 檔案工具放行的範圍:只有工作目錄(= 工作資料夾)底下。Read 規則同時管 Glob、Grep,Edit 規則同時管 Write。
+// 用相對的 ./** 就不用把資料夾路徑寫進規則(路徑裡的逗號、括號、萬用字元不會被誤解)。
+// 搭配 --permission-mode dontAsk:規則以外的一律拒絕(含指到資料夾外的符號連結)。不能改回裸工具名稱,那樣整台電腦都讀寫得到
+var fileRules = []string{"Read(./**)", "Edit(./**)"}
+
 // LoadConfig 讀組織的自動執行設定(沒有檔案是空的)
 func (r *Runner) LoadConfig(org string) (ConfigFile, error) {
 	f := ConfigFile{Agents: map[string]Config{}}
@@ -148,11 +153,8 @@ func Normalize(c Config, protected []string) (Config, error) {
 		if err != nil || !st.IsDir() {
 			return c, UserError{"工作資料夾不存在:" + c.Workdir}
 		}
-		// 不能包住 omixor 的資料與憑證(~/.config/omixor、資料資料夾),否則檔案工具讀得到
-		for _, p := range protected {
-			if within(p, c.Workdir) {
-				return c, UserError{"工作資料夾不能包含 omixor 的資料或憑證資料夾(" + p + "),請選更下層的專案資料夾"}
-			}
+		if p := overlapsProtected(c.Workdir, protected); p != "" {
+			return c, UserError{"工作資料夾不能包含或位在 omixor 的資料或憑證資料夾(" + p + "),請另外選專案資料夾"}
 		}
 	}
 	if c.AllowBash && c.Workdir == "" {
@@ -167,9 +169,40 @@ func within(p, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// DefaultProtectedDirs 宿主的 ProtectedDirs 可以用:omixor 的設定與憑證資料夾(~/.config/omixor)加上宿主自己的資料資料夾
+// overlapsProtected 工作資料夾和哪個受保護資料夾重疊(包住它,或在它裡面);都解開符號連結後比。沒有回空字串
+func overlapsProtected(workdir string, protected []string) string {
+	real := realPath(workdir)
+	for _, p := range protected {
+		if p == "" {
+			continue
+		}
+		if rp := realPath(p); within(rp, real) || within(real, rp) {
+			return p
+		}
+	}
+	return ""
+}
+
+// realPath 解開符號連結後的路徑;還不存在的部分原樣接在解開後的上層資料夾後面
+func realPath(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(realPath(parent), filepath.Base(p))
+}
+
+// DefaultProtectedDirs 宿主的 ProtectedDirs 可以用:omixor 的設定與憑證資料夾(~/.config/omixor、OMIXOR_CONFIG_DIR)
+// 加上宿主自己的資料資料夾
 func DefaultProtectedDirs(extra ...string) []string {
 	var out []string
+	if d := os.Getenv("OMIXOR_CONFIG_DIR"); d != "" {
+		out = append(out, d)
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		out = append(out, filepath.Join(home, ".config", "omixor"))
 	}

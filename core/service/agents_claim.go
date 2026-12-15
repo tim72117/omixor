@@ -320,6 +320,10 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 			if x.Status != "inProgress" {
 				return
 			}
+			// 別人領走、還在進行中的任務:組織管理員可以回報,但不替領取者續約
+			if p.Agent == nil && t.Status == "inProgress" && t.ClaimedBy != "" && t.ClaimedBy != me {
+				return
+			}
 			now := s.now()
 			if t.Status != "inProgress" || x.ClaimedAt == nil || x.LockedUntil == nil { // 從別的狀態改回進行中、或舊資料沒有租約:當作新的一段租約
 				nowT := model.Time{Time: now.Truncate(time.Second)}
@@ -328,13 +332,7 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 					x.ClaimedBy = me
 				}
 			}
-			until := now.Add(s.credTTL()).Truncate(time.Second)
-			if end := x.ClaimedAt.Add(MaxLeaseTotal); until.After(end) {
-				until = end
-			}
-			if x.LockedUntil == nil || until.After(x.LockedUntil.Time) {
-				x.LockedUntil = &model.Time{Time: until}
-			}
+			s.extendLease(x)
 			renewed = true
 		}()
 		if note != "" {
@@ -353,6 +351,12 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 	if err != nil {
 		return nil, err
 	}
+	if renewed {
+		if err := s.extendCredential(org, *updated); err != nil {
+			return nil, err
+		}
+		s.followTaskLease(org, *updated)
+	}
 	s.extendTaskOrigin(org, *t, *updated, s.reportWriters(p, org, *t, *updated, note, in.FromRole)...)
 	if in.Status != nil && *in.Status != t.Status { // 變成 done、blocked:依組織鏈回報給建立者
 		s.chainReport(p, org, updated, note)
@@ -370,15 +374,32 @@ func (s *Service) ReportTask(p *model.Principal, org, id string, in TaskReport) 
 	if updated, err = s.presentTask(s.restrictTask(p, org, updated)); err != nil {
 		return nil, err
 	}
-	if renewed && updated.LockedUntil != nil {
-		if err := s.Store.ExtendAgentCredential(org, updated.ID, updated.LockedUntil.Time); err != nil {
-			return nil, err
-		}
-	}
 	if in.Status != nil && *in.Status != t.Status {
 		s.Audit(p, "agent.task."+*in.Status, org, map[string]any{"task": t.ID, "agent": t.AgentID})
 	}
 	return updated, nil
+}
+
+// extendLease 任務的鎖從現在起再延一個 credTTL;總長(從領取時間起算)不超過 MaxLeaseTotal,只延長不縮短。
+// x 要是進行中、有領取時間的任務
+func (s *Service) extendLease(x *model.AgentTask) {
+	until := s.now().Add(s.credTTL()).Truncate(time.Second)
+	if x.ClaimedAt != nil {
+		if end := x.ClaimedAt.Add(MaxLeaseTotal); until.After(end) {
+			until = end
+		}
+	}
+	if x.LockedUntil == nil || until.After(x.LockedUntil.Time) {
+		x.LockedUntil = &model.Time{Time: until}
+	}
+}
+
+// extendCredential 任務的角色憑證跟著任務的鎖到期
+func (s *Service) extendCredential(org string, t model.AgentTask) error {
+	if t.LockedUntil == nil {
+		return nil
+	}
+	return s.Store.ExtendAgentCredential(org, t.ID, t.LockedUntil.Time)
 }
 
 // reportWriters 回報寫進任務的內容記在誰名下:沒有帶內容(只改狀態)不記;角色寫的(角色身分,或 runner 代寫)記角色

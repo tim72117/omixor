@@ -78,3 +78,22 @@ func TestAgentCredentialOfDisabledClaimantDenied(t *testing.T) {
 		wantCode(t, "領取者已停用", err, 401)
 	})
 }
+
+// 移出組織:他在這個組織領的任務退回待領取、角色憑證作廢;不是成員的人(伺服器管理員也能領)回 404、什麼都不動
+func TestRemoveMemberRevokesAgentCredentials(t *testing.T) {
+	forEachStore(t, func(t *testing.T, st store.Store) {
+		svc, root, _, _, task, secret := claimedByAlice(t, st)
+		wantCode(t, "不是成員", svc.RemoveMember(root, "o1", root.User.Email), 404)
+		if _, err := svc.AuthenticateAgent("dev", secret, "ip"); err != nil {
+			t.Fatalf("移除別人(非成員)不影響憑證:%v", err)
+		}
+		if err := svc.RemoveMember(root, "o1", "alice@x"); err != nil {
+			t.Fatal(err)
+		}
+		_, err := svc.AuthenticateAgent("dev", secret, "ip")
+		wantCode(t, "移出後角色憑證", err, 401)
+		if got := taskOf(t, st, task); got.Status != "queued" || got.ClaimedBy != "" || got.LockedUntil != nil {
+			t.Fatalf("任務要退回待領取:%+v", got)
+		}
+	})
+}

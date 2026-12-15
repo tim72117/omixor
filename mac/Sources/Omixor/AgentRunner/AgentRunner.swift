@@ -8,7 +8,8 @@ import SwiftUI
 //
 // 設定是這台 Mac 的(不進伺服器):組織資料夾的 agent-runner.json
 //   {"agents": {"<角色 id>": {"autoRun": true, "model": "", "effort": "", "workdir": "", "allowBash": false, "timeoutMinutes": 30}}}
-// 有 workdir 時才給 Claude 檔案工具(Read、Glob、Grep、Edit、Write;allowBash 再加 Bash),工作目錄就是那個資料夾。
+// 有 workdir 時才給 Claude 檔案工具(Read、Glob、Grep、Edit、Write;allowBash 再加 Bash),工作目錄就是那個資料夾,
+// 檔案工具只放行那個資料夾底下(fileRules;Bash 不受限制)。
 
 struct RunnerConfig: Codable, Hashable {
     var autoRun = false
@@ -31,6 +32,15 @@ struct RunnerConfig: Codable, Hashable {
         timeoutMinutes = try c.decodeIfPresent(Int.self, forKey: .timeoutMinutes) ?? 30
         autoReply = try c.decodeIfPresent(Bool.self, forKey: .autoReply) ?? false
     }
+}
+
+/// 挑到任務那一刻固定下來的東西:之後(包含等待期間切換了組織)都用這些
+struct RunPlan {
+    let task: AgentTask
+    let config: RunnerConfig
+    let target: AgentRunTarget
+    /// 那個組織的資料夾(執行日誌寫在這裡)
+    let dataDir: URL
 }
 
 struct RunnerFile: Codable {
@@ -58,6 +68,8 @@ final class AgentRunner: ObservableObject {
     private var timer: Timer?
     private var job: Task<Void, Never>?
     private var loadedOrg = ""
+    /// history 裡的紀錄屬於哪個組織
+    private var historyOrg = ""
     /// 測試用:取代真的執行 Claude
     var runClaude: (String, ClaudeRunOptions) async throws -> ClaudeRunResult = { p, o in try await ClaudeCLI.run(prompt: p, o) }
     /// 多久看一次待領取任務(秒);0 = 不定時看
@@ -186,15 +198,7 @@ final class AgentRunner: ObservableObject {
         c.workdir = c.workdir.trimmingCharacters(in: .whitespaces)
         while c.workdir.count > 1, c.workdir.hasSuffix("/") { c.workdir.removeLast() }
         if !c.workdir.isEmpty {
-            var dir: ObjCBool = false
-            guard c.workdir.hasPrefix("/"), FileManager.default.fileExists(atPath: c.workdir, isDirectory: &dir), dir.boolValue else {
-                throw CabinetError("工作資料夾要是這台 Mac 上存在的資料夾(絕對路徑):\(c.workdir)")
-            }
-            // 不能包住 omixor 的憑證與資料(同 web 版):例如整個家目錄
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            for secret in [home + "/.config/omixor", OrgFiles.root.path] where (secret + "/").hasPrefix(c.workdir + "/") {
-                throw CabinetError("工作資料夾不能包含 omixor 的憑證或資料(\(secret));請選專案資料夾")
-            }
+            if let why = Self.workdirProblem(c.workdir) { throw CabinetError(why) }
         } else {
             c.allowBash = false
         }
@@ -212,6 +216,51 @@ final class AgentRunner: ObservableObject {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         try e.encode(RunnerFile(agents: configs, handledMentions: Array(handled.suffix(500)))).write(to: fileURL, options: .atomic)
+    }
+
+    // MARK: 工作資料夾
+
+    /// 有工作資料夾時給的檔案工具(allowBash 再加 Bash)
+    static let fileTools = ["Read", "Glob", "Grep", "Edit", "Write"]
+    /// 檔案工具放行的範圍:只有工作目錄(= 工作資料夾)底下(同 runner/ 的 fileRules)。Read 規則同時管 Glob、Grep,
+    /// Edit 規則同時管 Write;搭配 --permission-mode dontAsk,規則以外(含指到外面的符號連結)一律拒絕。
+    /// 不能改回裸工具名稱,那樣整台電腦都讀寫得到
+    static let fileRules = ["Read(./**)", "Edit(./**)"]
+
+    /// 解開符號連結後的路徑(用 realpath:Foundation 的 resolvingSymlinksInPath 會把 /private 拿掉,和 CLI 看到的不一樣);
+    /// 還不存在的部分原樣接在解開後的上層資料夾後面
+    nonisolated static func realPath(_ path: String) -> String {
+        if let p = realpath(path, nil) {
+            defer { free(p) }
+            return String(cString: p)
+        }
+        let parent = (path as NSString).deletingLastPathComponent
+        if parent == path || parent.isEmpty { return path }
+        return (realPath(parent) as NSString).appendingPathComponent((path as NSString).lastPathComponent)
+    }
+
+    /// omixor 的憑證與資料所在:工作資料夾不能包住它們,也不能在它們裡面
+    static var protectedDirs: [String] {
+        var out = [FileManager.default.homeDirectoryForCurrentUser.path + "/.config/omixor", OrgFiles.root.path]
+        if let d = ProcessInfo.processInfo.environment["OMIXOR_CONFIG_DIR"], !d.isEmpty { out.append(d) }
+        return out
+    }
+
+    /// 這個工作資料夾不能用的原因;可以用回 nil(存設定與每次執行前都查)
+    static func workdirProblem(_ path: String) -> String? {
+        var dir: ObjCBool = false
+        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else {
+            return "工作資料夾要是這台 Mac 上存在的資料夾(絕對路徑):\(path)"
+        }
+        let real = realPath(path)
+        func covers(_ a: String, _ b: String) -> Bool { (b + "/").hasPrefix(a == "/" ? a : a + "/") }
+        for secret in protectedDirs {
+            let s = realPath(secret)
+            if covers(real, s) || covers(s, real) {
+                return "工作資料夾不能包含或位在 omixor 的憑證或資料資料夾(\(secret))裡;請另外選專案資料夾"
+            }
+        }
+        return nil
     }
 
     // MARK: @ 自動回覆
@@ -328,6 +377,7 @@ final class AgentRunner: ObservableObject {
             .filter { $0.status == .queued && auto.contains($0.agentId) && (store.agent($0.agentId)?.active ?? false) }
             .sorted { ($0.priority, $0.createdAt) < ($1.priority, $1.createdAt) }.first
         guard let t = pick else { return }
+        let next = plan(t, store)   // 在任何 await 之前固定組織
         job = Task { [weak self] in
             // 沒登入就不領取:任務留在待領取;同一則訊息只記一次
             if let self, self.claudeFound {
@@ -338,9 +388,13 @@ final class AgentRunner: ObservableObject {
                     return
                 }
             }
-            await self?.process(t)
+            await self?.process(next)
             self?.job = nil
         }
+    }
+
+    private func plan(_ task: AgentTask, _ store: AgentStore) -> RunPlan {
+        RunPlan(task: task, config: config(task.agentId), target: store.runTarget, dataDir: app.dataDir)
     }
 
     /// 人工啟動這筆待領取的任務前的檢查(同 web 的 startTask):回傳不能啟動的原因,可以啟動回傳 nil。
@@ -365,8 +419,10 @@ final class AgentRunner: ObservableObject {
     @discardableResult
     func startManually(_ t: AgentTask) throws -> Task<Void, Never> {
         if let why = startBlockReason(t) { throw CabinetError(why) }
+        guard let store = app.agentStore else { throw CabinetError("找不到任務 \(t.id)") }
+        let next = plan(t, store)
         let j = Task { [weak self] in
-            await self?.process(t)
+            await self?.process(next)
             self?.job = nil
             self?.tick()   // 做完後接著看自動執行的角色
         }
@@ -384,38 +440,53 @@ final class AgentRunner: ObservableObject {
     /// 停掉目前在跑的那筆(任務回報 blocked「人工停止」)
     func stop() { job?.cancel() }
 
-    private var runLogURL: URL { app.dataDir.appendingPathComponent("agent-run-logs.json") }
+    private static func runLogURL(in dataDir: URL) -> URL { dataDir.appendingPathComponent("agent-run-logs.json") }
 
     /// 從日誌檔補上歷史(讀檔在背景;和執行中新寫入的合併,同 runId 以檔案為準)
     func loadHistory() async {
-        let url = runLogURL
+        let org = app.currentOrgId
+        let url = Self.runLogURL(in: app.dataDir)
         let saved = await Task.detached { RunLogStore.load(url).runs }.value
-        let ids = Set(saved.map(\.runId))
-        history = Array((saved + history.filter { !ids.contains($0.runId) }).sorted { $0.startedAt > $1.startedAt }.prefix(RunLogLimits.keep))
+        guard org == app.currentOrgId else { return }
+        addHistory(saved, org: org)
+    }
+
+    /// 併進畫面的歷史(同 runId 以新給的為準);換了組織就丟掉上一個組織的
+    private func addHistory(_ runs: [RunLog], org: String) {
+        let ids = Set(runs.map(\.runId))
+        let kept = historyOrg == org ? history.filter { !ids.contains($0.runId) } : []
+        historyOrg = org
+        history = Array((runs + kept).sorted { $0.startedAt > $1.startedAt }.prefix(RunLogLimits.keep))
     }
 
     /// 執行結束時任務已不是進行中 = 角色自己回報了;否則由 omixor 補回報(要在 reportEnd 之前問)
-    private func reporter(of t: AgentTask) -> String {
-        app.agentStore?.refresh()
-        return app.agentStore?.task(t.id)?.status == .inProgress ? RunReportedBy.runner : RunReportedBy.role
+    private func reporter(of t: AgentTask, in plan: RunPlan) -> String {
+        (app.agentStore?.latestTask(t.id, in: plan.target) ?? t).status == .inProgress ? RunReportedBy.runner : RunReportedBy.role
     }
 
-    private func finish(_ t: AgentTask, _ started: Date, _ outcome: String, _ detail: String, cost: Double? = nil,
+    private func finish(_ plan: RunPlan, _ started: Date, _ outcome: String, _ detail: String, cost: Double? = nil,
                         recorder: RunLogRecorder, reportedBy: String) {
         let seconds = Int(Date().timeIntervalSince(started))
         let runLog = recorder.finish(outcome: outcome, error: outcome == RunOutcome.done ? "" : mask(detail), seconds: seconds, cost: cost, reportedBy: reportedBy)
-        do { try RunLogStore.persist(runLog, to: runLogURL) } catch { lastError = "執行日誌寫入失敗:\(error.localizedDescription)" }
-        history = Array(([runLog] + history.filter { $0.runId != runLog.runId }).prefix(RunLogLimits.keep))
+        do { try RunLogStore.persist(runLog, to: Self.runLogURL(in: plan.dataDir)) }
+        catch { lastError = "執行日誌寫入失敗:\(error.localizedDescription)" }
+        if app.agentStore?.isShowing(plan.target) == true { addHistory([runLog], org: plan.target.org) }
         running = nil
     }
 
+    /// 直接處理一筆,組織就是呼叫當下的
     func process(_ task: AgentTask) async {
         guard let store = app.agentStore else { return }
-        let cfg = config(task.agentId)
+        await process(plan(task, store))
+    }
+
+    func process(_ plan: RunPlan) async {
+        guard let store = app.agentStore else { return }
+        let task = plan.task, cfg = plan.config, target = plan.target
         let started = Date()
         let claim: AgentClaim
         do {
-            claim = try store.claimWithCredential(agent: task.agentId, task: task.id)
+            claim = try store.claimWithCredential(agent: task.agentId, task: task.id, in: target)
         } catch {
             lastError = error.localizedDescription   // 被別人鎖住等:這次跳過
             return
@@ -426,7 +497,7 @@ final class AgentRunner: ObservableObject {
         secret = cred.secret
         claimCode = cred.code
         defer { secret = ""; claimCode = "" }
-        let agent = claim.agent ?? store.agent(t.agentId)
+        let agent = claim.agent ?? (store.isShowing(target) ? store.agent(t.agentId) : nil)
         let name = agent?.name ?? t.agentId
         let recorder = RunLogRecorder(task: t, agentName: name, started: started, secrets: { [weak self] in [self?.secret ?? "", self?.gwToken ?? ""] })
 
@@ -434,9 +505,10 @@ final class AgentRunner: ObservableObject {
         // (綁定這次任務與角色,只在記憶體,任務結束即失效;只放行該角色可用的工具)
         let gw = app.mcpGateway
         var gatewayToken: String?
-        if app.isFeatureEnabled("mcpGateway") {
+        // 閘道的登記與 token 都跟著目前的組織:已經切走就不給外部工具
+        if store.isShowing(target), app.isFeatureEnabled("mcpGateway") {
             await gw.refreshIfNeeded()
-            if let v = gw.view, v.enabled, !v.grants(of: t.agentId).isEmpty {
+            if store.isShowing(target), let v = gw.view, v.enabled, !v.grants(of: t.agentId).isEmpty {
                 gatewayToken = gw.issueToken(agentId: t.agentId, taskId: t.id, ttl: TimeInterval(cfg.timeoutMinutes * 60 + 300))
                 if gatewayToken == nil { lastError = "產生閘道 token 失敗(系統亂數來源錯誤):這次不給外部 MCP 工具" }
             }
@@ -452,8 +524,10 @@ final class AgentRunner: ObservableObject {
         let cfgFile = dir.appendingPathComponent("mcp.json")
         defer { try? FileManager.default.removeItem(at: dir) }
         do {
+            // 存檔之後資料夾可能被刪掉或換成指到別處的連結:執行前再查一次
+            if !cfg.workdir.isEmpty, let why = Self.workdirProblem(cfg.workdir) { throw CabinetError(why) }
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let endpoint = cred.endpoint.isEmpty ? Self.agentEndpoint(app) : cred.endpoint
+            let endpoint = cred.endpoint.isEmpty ? Self.agentEndpoint(target.remote.config) : cred.endpoint
             var servers: [String: Any] = ["omixor": ["type": "http", "url": endpoint,
                                                      "headers": ["Authorization": "Bearer \(cred.agentId):\(cred.secret)"]]]
             if let gatewayToken {
@@ -464,9 +538,9 @@ final class AgentRunner: ObservableObject {
             let data = try JSONSerialization.data(withJSONObject: mcp)
             FileManager.default.createFile(atPath: cfgFile.path, contents: data, attributes: [.posixPermissions: 0o600])
         } catch {
-            let by = reporter(of: t)
-            reportEnd(t, .blocked, note: "自動執行沒有啟動:\(error.localizedDescription)")
-            finish(t, started, RunOutcome.error, error.localizedDescription, recorder: recorder, reportedBy: by)
+            let by = reporter(of: t, in: plan)
+            reportEnd(t, in: target, .blocked, note: "自動執行沒有啟動:\(error.localizedDescription)")
+            finish(plan, started, RunOutcome.error, error.localizedDescription, recorder: recorder, reportedBy: by)
             return
         }
 
@@ -483,12 +557,16 @@ final class AgentRunner: ObservableObject {
         o.abortReason = { abort.reason }
         o.env = ClaudeCLI.waitForMCPEnv(timeoutMs: McpGate.connectWaitMs)
         o.allowedTools = ["mcp__omixor"] + (gatewayToken != nil ? ["mcp__\(Self.gatewayServerName)"] : [])
-        if !cfg.workdir.isEmpty {
-            o.workdir = URL(fileURLWithPath: cfg.workdir)
-            o.builtinTools = ["Read", "Glob", "Grep", "Edit", "Write"] + (cfg.allowBash ? ["Bash"] : [])
-            o.allowedTools += o.builtinTools
+        // 權限規則比對的是解開符號連結後的路徑:工作目錄與提示詞都用解開的,否則角色用連結路徑會全部被拒
+        let workdir = cfg.workdir.isEmpty ? nil : Self.realPath(cfg.workdir)
+        if let workdir {
+            let bash = cfg.allowBash ? ["Bash"] : []   // Bash 不受資料夾限制:開了就等於整台電腦
+            o.workdir = URL(fileURLWithPath: workdir)
+            o.builtinTools = Self.fileTools + bash
+            o.allowedTools += Self.fileRules + bash
+            o.permissionMode = "dontAsk"
         }
-        o.appendSystemPrompt = Self.systemPrompt(name: name, agent: agent, workdir: cfg.workdir.isEmpty ? nil : cfg.workdir,
+        o.appendSystemPrompt = Self.systemPrompt(name: name, agent: agent, workdir: workdir,
                                                  gateway: gatewayToken != nil, autoPostsResult: claim.autoPostsResult)
         let prompt = Self.prompt(t)
 
@@ -497,7 +575,7 @@ final class AgentRunner: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(40 * 60))
                 if Task.isCancelled { break }
-                _ = try? self?.app.agentStore?.report(t.id, status: .inProgress, result: nil, note: "自動執行中", links: nil)
+                _ = try? self?.app.agentStore?.report(t.id, status: .inProgress, result: nil, note: "自動執行中", links: nil, in: target)
             }
         }
         defer { renew.cancel() }
@@ -505,36 +583,36 @@ final class AgentRunner: ObservableObject {
         do {
             let r = try await runClaude(prompt, o)
             if r.isError, r.text.lowercased().contains("not logged in") { setLogin(.loggedOut) } else if !r.isError { setLogin(.loggedIn) }
-            store.refresh()
-            let cur = store.task(t.id)
-            let by = cur?.status == .inProgress ? RunReportedBy.runner : RunReportedBy.role
+            let cur = store.latestTask(t.id, in: target) ?? t
+            let by = cur.status == .inProgress ? RunReportedBy.runner : RunReportedBy.role
             var noWork: String?
-            if cur?.status == .inProgress {
+            var final = cur
+            if cur.status == .inProgress {
                 if r.isError {
-                    reportEnd(t, .blocked, note: "自動執行失敗:\(r.text.prefix(500))")
+                    final = reportEnd(t, in: target, .blocked, note: "自動執行失敗:\(r.text.prefix(500))") ?? cur
                 } else if let why = recorder.noWork {
                     // 角色沒呼叫過任何 omixor 工具:不是「做完沒回報」,不能報 done
                     noWork = why
-                    reportEnd(t, .blocked, note: why)
+                    reportEnd(t, in: target, .blocked, note: why)
                 } else {
-                    reportEnd(t, .done, result: String(r.text.prefix(4000)))
+                    final = reportEnd(t, in: target, .done, result: String(r.text.prefix(4000))) ?? cur
                 }
             }
             if let noWork {
-                finish(t, started, RunOutcome.error, noWork, cost: r.costUSD, recorder: recorder, reportedBy: by)
+                finish(plan, started, RunOutcome.error, noWork, cost: r.costUSD, recorder: recorder, reportedBy: by)
                 return
             }
-            let final = store.task(t.id)?.status
-            finish(t, started, final == .done ? RunOutcome.done : final == .blocked ? RunOutcome.blocked : (final?.label ?? "?"), r.text, cost: r.costUSD, recorder: recorder, reportedBy: by)
+            let outcome = final.status == .done ? RunOutcome.done : final.status == .blocked ? RunOutcome.blocked : final.status.label
+            finish(plan, started, outcome, r.text, cost: r.costUSD, recorder: recorder, reportedBy: by)
         } catch is CancellationError {
-            let by = reporter(of: t)
-            reportEnd(t, .blocked, note: "人工停止自動執行")
-            finish(t, started, RunOutcome.blocked, "人工停止", recorder: recorder, reportedBy: by)
+            let by = reporter(of: t, in: plan)
+            reportEnd(t, in: target, .blocked, note: "人工停止自動執行")
+            finish(plan, started, RunOutcome.blocked, "人工停止", recorder: recorder, reportedBy: by)
         } catch {
             if error.localizedDescription.lowercased().contains("not logged in") { setLogin(.loggedOut) }
-            let by = reporter(of: t)
-            reportEnd(t, .blocked, note: "自動執行失敗:\(error.localizedDescription)")
-            finish(t, started, RunOutcome.error, error.localizedDescription, recorder: recorder, reportedBy: by)
+            let by = reporter(of: t, in: plan)
+            reportEnd(t, in: target, .blocked, note: "自動執行失敗:\(error.localizedDescription)")
+            finish(plan, started, RunOutcome.error, error.localizedDescription, recorder: recorder, reportedBy: by)
         }
     }
 
@@ -561,22 +639,26 @@ final class AgentRunner: ObservableObject {
     /// 代角色回報(Claude 自己沒回報):用領取驗證碼走 worker/report,server 才知道是角色的回報(完成留言署名角色)。
     /// 沒有驗證碼、或 worker 回報失敗(角色中途停用、租約到期、舊 server 沒有這個路由…)退回一般回報:署名會變成本人,但結果不能掉
     /// (和 console 的 reportForRole 同一套)
-    private func reportEnd(_ t: AgentTask, _ status: AgentTaskStatus, result: String? = nil, note: String? = nil) {
+    /// 回傳伺服器存下的任務;回報失敗回 nil
+    @discardableResult
+    private func reportEnd(_ t: AgentTask, in target: AgentRunTarget, _ status: AgentTaskStatus, result: String? = nil,
+                           note: String? = nil) -> AgentTask? {
         let result = result.map(mask), note = note.map(mask)
-        func send(_ code: String) throws {
-            _ = try app.agentStore?.report(t.id, status: status, result: result, note: note, links: nil, workerCode: code)
+        func send(_ code: String) throws -> AgentTask? {
+            try app.agentStore?.report(t.id, status: status, result: result, note: note, links: nil, workerCode: code, in: target)
         }
         if !claimCode.isEmpty {
             do { return try send(claimCode) }
             catch { NSLog("%@ 以角色身分回報失敗,改用一般回報:%@", t.id, mask(error.localizedDescription)) }
         }
-        do { try send("") }
+        do { return try send("") }
         catch { lastError = "回報 \(t.id) 失敗:\(error.localizedDescription)" }
+        return nil
     }
 
     /// 伺服器沒附角色端點網址時:目前連的伺服器 + /mcp/agent
-    static func agentEndpoint(_ app: AppState) -> String {
-        IssueServerConfig.current.url.appendingPathComponent("mcp/agent").absoluteString
+    static func agentEndpoint(_ server: IssueServerConfig) -> String {
+        server.url.appendingPathComponent("mcp/agent").absoluteString
     }
 
     /// 暫存 MCP 設定裡外部 MCP 閘道的名稱(工具名是 mcp__omixor-gateway__<伺服器>__<工具>)

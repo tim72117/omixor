@@ -15,7 +15,7 @@ import { Pill } from "../../components/Pill";
 import { SIcon } from "../../components/SIcon";
 import { useAct } from "../../components/Toast";
 import { hhmm, relative } from "../../lib/format";
-import { OrgCredentialRow } from "../../sections/settings/OrgCredential";
+import { HostChangeHint, OrgCredentialRow } from "../../sections/settings/OrgCredential";
 import { Section } from "../../sections/settings/form";
 import { cancelVoiceJob, discardVoiceJob, publishVoiceJob, retryVoiceJob, saveVoiceSettings, submitVoiceJob, voiceJobQuery, voiceJobsQuery, voiceQuery, type VoiceView } from "./api";
 import { canCancel, canDiscard, canPublish, canRetry, diffLines, isActive, jobTitle, playableAudio, publishMessage, shortPath, STATE, type Job } from "./model";
@@ -52,6 +52,7 @@ function VoiceSetup({ v }: { v: VoiceView }) {
               <label className="row gap6"><input type="checkbox" checked={prod} onChange={(e) => setProd(e.target.checked)} />發佈時用較強的警語</label>
             </div>
             <span className="caption muted">只收 https。網站在內網時,請伺服器維運者把主機名稱加進 OMIXOR_VOICE_ALLOWED_HOSTS。</span>
+            <HostChangeHint />
             {error && <Banner>{error}</Banner>}
             <div className="row gap8"><button className="btn" disabled={busy || !baseUrl.trim()} onClick={() => void run(() => saveVoiceSettings({ baseUrl: baseUrl.trim(), bucket: bucket.trim(), isProduction: prod }))}>儲存</button></div>
           </div>

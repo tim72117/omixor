@@ -103,6 +103,26 @@ final class CabinetTests: XCTestCase {
         XCTAssertEqual(try! Cabinet.create(app3, title: "x", body: "", section: "todo", tab: nil, tags: [], by: "tim").id, "DOC-3")
     }
 
+    /// 真的 core:編輯期間別人改過內文回衝突、不寫入;確認覆蓋那一版才寫
+    func testEditConflictAgainstCore() async throws {
+        let app = AppState()
+        app.startCabinet()
+        let d = try Cabinet.create(app, title: "規劃", body: "原文", section: "overview", tab: nil, tags: [], by: "tim")
+        let editor = CabinetDocEditor()
+        try await editor.begin(app, d.id)
+        XCTAssertNotNil(editor.edit?.base.version, "core 要回內文版本")
+
+        try Cabinet.update(app, d.id) { $0.body = "別人改的" }
+        editor.edit?.body = "我改的"
+        await editor.save(app)
+        XCTAssertEqual(editor.edit?.conflict?.doc.body, "別人改的", editor.edit?.error ?? "")
+        XCTAssertEqual(editor.edit?.body, "我改的")
+
+        await editor.save(app, overwrite: editor.edit?.conflict?.version)
+        XCTAssertNil(editor.edit)
+        XCTAssertEqual(Cabinet.doc(app, d.id)?.body, "我改的")
+    }
+
     /// 專案(真的 core):新增專案、切過去讀到空白結構、在專案裡新增文件、搬回未分專案;非空的專案不能刪
     func testProjectsAgainstCore() async throws {
         let app = AppState()

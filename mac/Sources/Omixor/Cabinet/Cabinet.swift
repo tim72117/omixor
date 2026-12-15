@@ -374,6 +374,7 @@ enum Cabinet {
         return d
     }
 
+    /// 改位置、專案等欄位。改內文沒有版本檢查(以清單上的文件為基準):使用者編輯內文走 saveEdit(DocEdit.swift)
     @discardableResult
     static func update(_ app: AppState, _ id: String, _ change: (inout CabinetDoc) -> Void) throws -> CabinetDoc? {
         guard let i = app.cabinetDocs.firstIndex(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) else { return nil }
@@ -383,12 +384,17 @@ enum Cabinet {
         d.tags = IssueStore.clean(d.tags)
         guard d != before else { return d }
         let saved = try remoteWrite(app) { try $0.updateDoc(org: app.currentOrgId, id: before.id, from: before, to: d) }
+        applySaved(app, saved)
+        return saved
+    }
+
+    /// 存好的文件換進畫面上的清單
+    static func applySaved(_ app: AppState, _ saved: CabinetDoc) {
         if (saved.project ?? "") != app.cabinetProject {
             app.cabinetDocs.removeAll { $0.id == saved.id }   // 搬到別的專案:不在這個專案的畫面上了
         } else if let j = app.cabinetDocs.firstIndex(where: { $0.id == saved.id }) {
             app.cabinetDocs[j] = saved
         }
-        return saved
     }
 
     /// 把文件搬到另一個專案(空字串 = 未分專案)的某個位置;位置要在目標專案的結構裡(伺服器會檢查)

@@ -58,17 +58,18 @@ func TestOptionsWithWorkdirAndSuccess(t *testing.T) {
 		t.Fatal("要跑")
 	}
 	o := f.Opts[0]
-	if o.Model != "sonnet" || o.Effort != "high" || !o.Lean || !o.NoPersist || o.NoTools || o.Dir != work || o.Bin != "/fake/bin/claude" {
+	if o.Model != "sonnet" || o.Effort != "high" || !o.Lean || !o.NoPersist || o.NoTools || o.Dir != realPath(work) || o.Bin != "/fake/bin/claude" {
 		t.Fatalf("Options 不對:%+v", o)
 	}
 	if !slices.Equal(o.Tools, []string{"Read", "Glob", "Grep", "Edit", "Write", "Bash"}) {
 		t.Fatalf("工具不對:%v", o.Tools)
 	}
-	if !slices.Equal(o.AllowedTools, []string{"mcp__omixor", "Read", "Glob", "Grep", "Edit", "Write", "Bash"}) {
+	// 檔案工具只放行工作資料夾底下:裸的 Read、Edit… 會讓整台電腦都讀寫得到
+	if !slices.Equal(o.AllowedTools, []string{"mcp__omixor", "Read(./**)", "Edit(./**)", "Bash"}) {
 		t.Fatalf("AllowedTools 不對:%v", o.AllowedTools)
 	}
-	if o.PermissionMode == "bypassPermissions" || slices.Contains(o.Args("x"), "bypassPermissions") {
-		t.Fatal("不能用 bypassPermissions")
+	if o.PermissionMode != "dontAsk" {
+		t.Fatalf("規則以外要一律拒絕:%q", o.PermissionMode)
 	}
 	if !slices.Contains(o.Args("x"), "--strict-mcp-config") {
 		t.Fatal("要帶 --strict-mcp-config")
@@ -137,6 +138,9 @@ func TestOptionsWithoutWorkdir(t *testing.T) {
 	}
 	if _, err := os.Stat(o.Dir); !isNotExist(err) {
 		t.Fatal("暫存資料夾要刪掉")
+	}
+	if o.PermissionMode != "" {
+		t.Fatalf("沒有工作資料夾維持原本的權限模式:%q", o.PermissionMode)
 	}
 	if a := o.Args("x"); slices.Contains(a, "Bash") {
 		t.Fatal("沒有工作資料夾不能開 Bash")
@@ -913,5 +917,49 @@ func TestHistoryAndLoginStatus(t *testing.T) {
 	r.Tune(func(d *Deps) { d.Find = func() string { return "" } })
 	if bin, ok, hint := r.LoginStatus(bg); bin != "" || ok || hint == "" {
 		t.Fatalf("找不到 claude:%q %v %q", bin, ok, hint)
+	}
+}
+
+// 工作資料夾是符號連結:角色拿到的是解開後的路徑(權限規則比的是那個)
+func TestSymlinkWorkdirResolved(t *testing.T) {
+	f := &runnertest.Claude{}
+	r, h, _ := setup(t, f)
+	real := realPath(t.TempDir())
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	saveCfg(t, r, "narrator", Config{AutoRun: true, Workdir: link})
+	approveRole(t, r, "narrator")
+	h.add("narrator", "連結資料夾")
+	if !r.Tick(bg, "o1") {
+		t.Fatal("要跑")
+	}
+	if o := f.Opts[0]; o.Dir != real || !strings.Contains(o.AppendSystemPrompt, "工作資料夾是 "+real+",") {
+		t.Fatalf("要用解開後的路徑:%q\n%s", o.Dir, o.AppendSystemPrompt)
+	}
+}
+
+// 回報的 result 和執行日誌一樣遮蔽機密,保留換行與 git commit id
+func TestReportMasksSecrets(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	t.Setenv("OMIXOR_TEST_API_KEY", "env-value-123456")
+	f := &runnertest.Claude{}
+	f.Do = func(_ context.Context, secret string) (*claude.Result, error) {
+		return &claude.Result{Text: "修好了\ncommit " + sha + "\nDB_PASSWORD=hunter2hunter2\n" + secret + " env-value-123456"}, nil
+	}
+	r, h, _ := setup(t, f)
+	saveCfg(t, r, "narrator", Config{AutoRun: true})
+	tk := h.add("narrator", "遮蔽")
+	r.Tick(bg, "o1")
+	got := h.task(tk.ID)
+	out := string(testutil.MustJSON(got)) + string(testutil.MustJSON(r.Status("o1")))
+	for _, bad := range []string{f.Secret, "hunter2hunter2", "env-value-123456"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("回報或狀態裡有機密 %q:%s", bad, out)
+		}
+	}
+	if got.Status != "done" || !strings.Contains(got.Result, "修好了\ncommit "+sha+"\n") {
+		t.Fatalf("要保留換行與 commit id:%+v", got)
 	}
 }

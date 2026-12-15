@@ -338,14 +338,6 @@ func (r *Runner) runTask(ctx context.Context, org string, t model.AgentTask, c C
 	}
 	r.dropStartApproval(org, task.ID) // 一次性:領到了就用掉
 	cred := *res.Credential
-	secret := cred.Secret
-	scrub := func(s string) string {
-		if secret != "" {
-			s = strings.ReplaceAll(s, secret, "***")
-		}
-		return s
-	}
-
 	st := &r.st
 	started := r.deps.Now()
 	startedAt := model.Time{Time: started.UTC().Truncate(time.Second)}
@@ -359,7 +351,8 @@ func (r *Runner) runTask(ctx context.Context, org string, t model.AgentTask, c C
 	logf("開始 %s「%s」(角色 %s)", task.ID, task.Title, g.ID)
 
 	rec := Record{AgentID: g.ID, AgentName: g.Name, StartedAt: startedAt, TaskID: task.ID, Title: task.Title}
-	runRec := newRecorder(org, g, task, started, secret)
+	runRec := newRecorder(org, g, task, started, cred.Secret)
+	scrub := runRec.scrubReport // 離開這台的文字(回報、紀錄、畫面)一律先過
 	st.mu.Lock()
 	st.rec = runRec
 	st.mu.Unlock()
@@ -409,7 +402,7 @@ func (r *Runner) runTask(ctx context.Context, org string, t model.AgentTask, c C
 			rep, rec.Error = service.TaskReport{Status: &status, Note: &note}, msg
 		} else if why := runRec.noWork(); why != "" {
 			// 角色沒呼叫過任何 omixor 工具:不是「做完沒回報」,不能報 done
-			note := why
+			note := scrub(why)
 			rep, rec.Error = service.TaskReport{Status: &status, Note: &note}, why
 		} else {
 			status = "done"

@@ -30,6 +30,27 @@ struct RemoteCabinet: Decodable {
     }
 }
 
+/// GET /api/orgs/<組織>/docs/<id> 的回應:文件,加上內文版本(整份覆寫時帶 baseVersion 比對;舊版伺服器不帶)
+struct RemoteDoc: Decodable, Equatable {
+    var doc: CabinetDoc
+    var version: String?
+
+    private enum CodingKeys: String, CodingKey { case version }
+
+    init(from decoder: Decoder) throws {
+        doc = try CabinetDoc(from: decoder)
+        version = try decoder.container(keyedBy: CodingKeys.self).lossyOptional(String.self, .version)
+    }
+}
+
+/// 存編輯內容的結果
+enum DocSaveResult {
+    /// 存好了(nil = 沒有改任何欄位,沒送出)
+    case saved(CabinetDoc?)
+    /// 版本衝突:沒有寫入,附上目前最新的文件
+    case conflict(RemoteDoc)
+}
+
 extension IssueRemote {
     private func decodeCabinet<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try Self.decoder().decode(type, from: data) } catch {
@@ -65,11 +86,19 @@ extension IssueRemote {
         return try decodeCabinet(CabinetDoc.self, try send("POST", orgURL(org, ["docs"]), try json(d)))
     }
 
-    /// 修改文件:只送改了的欄位(給 section 就是搬移,tab 空字串 = 區塊本身;project 改了就是搬到別的專案,空字串 = 未分專案)
-    func updateDoc(org: String, id: String, from before: CabinetDoc, to after: CabinetDoc) throws -> CabinetDoc {
+    func getDoc(org: String, id: String) throws -> RemoteDoc {
+        try decodeCabinet(RemoteDoc.self, try send("GET", orgURL(org, ["docs", id]), nil))
+    }
+
+    /// 修改文件:只送改了的欄位(給 section 就是搬移,tab 空字串 = 區塊本身;project 改了就是搬到別的專案,空字串 = 未分專案)。
+    /// baseVersion:before.body 的版本,只在改了內文時送;伺服器發現別人改過回 409,不寫入
+    func updateDoc(org: String, id: String, from before: CabinetDoc, to after: CabinetDoc, baseVersion: String? = nil) throws -> CabinetDoc {
         var d: [String: Any] = [:]
         if after.title != before.title { d["title"] = after.title }
-        if after.body != before.body { d["body"] = after.body }
+        if after.body != before.body {
+            d["body"] = after.body
+            if let baseVersion { d["baseVersion"] = baseVersion }
+        }
         if after.section != before.section || after.tab != before.tab {
             d["section"] = after.section
             d["tab"] = after.tab ?? ""
@@ -77,6 +106,23 @@ extension IssueRemote {
         if after.tags != before.tags { d["tags"] = after.tags }
         if (after.project ?? "") != (before.project ?? "") { d["project"] = after.project ?? "" }
         return try decodeCabinet(CabinetDoc.self, try send("POST", orgURL(org, ["docs", id]), try json(d)))
+    }
+
+    /// 存編輯內容(同網頁的 saveEdit):base 是開始編輯時讀到的文件,只送相對於它改過的標題、內文。
+    /// overwrite = 使用者看過衝突後決定覆蓋的那個版本:只覆蓋那一版,之後又被改過一樣回衝突
+    func saveDocEdit(org: String, base: RemoteDoc, title: String, body: String, overwrite: String? = nil) throws -> DocSaveResult {
+        var after = base.doc
+        after.title = title
+        after.body = body
+        guard after != base.doc else { return .saved(nil) }
+        let version = overwrite ?? base.version
+        do {
+            return .saved(try updateDoc(org: org, id: base.doc.id, from: base.doc, to: after, baseVersion: version))
+        } catch let e as IssueRemoteError where e.status == 409 && body != base.doc.body && version != nil {
+            let latest = try getDoc(org: org, id: base.doc.id)
+            if latest.version == version { throw e }   // 版本沒變:是別的原因
+            return .conflict(latest)
+        }
     }
 
     func deleteDoc(org: String, id: String) throws {

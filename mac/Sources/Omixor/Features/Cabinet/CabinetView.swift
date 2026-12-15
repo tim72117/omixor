@@ -6,6 +6,8 @@ struct CabinetView: View {
     /// 選中的位置:區塊 id 或頁籤網址(/ 開頭)
     @State private var node: String = "overview"
     @State private var selectedDoc: String?
+    /// 編輯中的文件放在這裡:清單重讀(文件被別人刪掉、搬走)時編輯器不卸載,打的內容不會消失
+    @StateObject private var editor = CabinetDocEditor()
     @State private var query = ""
     @State private var creating = false
 
@@ -49,8 +51,8 @@ struct CabinetView: View {
             docList.frame(width: 300)
             Divider()
             Group {
-                if let id = selectedDoc, let d = app.cabinetDocs.first(where: { $0.id == id }) {
-                    CabinetDocDetail(doc: d) { selectedDoc = nil }.id(d.id)
+                if let shown = CabinetDocEditor.detailDoc(app.cabinetDocs, selected: selectedDoc, editing: editor.edit) {
+                    CabinetDocDetail(editor: editor, doc: shown.doc, gone: shown.gone) { selectedDoc = nil }.id(shown.doc.id)
                 } else {
                     EmptyStateView(title: "選一份文件", icon: "doc.text",
                                    message: "文件櫃依區塊與頁籤分類(左下「編輯結構」可調整)。每個角色可以在「AI 自動化 › 虛擬角色 › 編輯」設定能讀寫哪些區塊。")
@@ -62,7 +64,7 @@ struct CabinetView: View {
             app.startAgents(); app.startCabinet()
             if section == nil { node = CabinetLayout.sections.first?.id ?? "" }
         }
-        .onChange(of: app.currentOrgId) { node = CabinetLayout.sections.first?.id ?? ""; selectedDoc = nil }
+        .onChange(of: app.currentOrgId) { node = CabinetLayout.sections.first?.id ?? ""; selectedDoc = nil; editor.leave() }
         .onChange(of: app.cabinetProject) { node = CabinetLayout.sections.first?.id ?? ""; selectedDoc = nil; query = "" }
         .onChange(of: app.cabinetLayoutVersion) { if section == nil { node = CabinetLayout.sections.first?.id ?? "" } }
         .sheet(isPresented: $editingLayout) { CabinetLayoutEditor() }
@@ -80,7 +82,7 @@ struct CabinetView: View {
         } message: { Text(projectError ?? "") }
         .sheet(isPresented: $creating) {
             if let s = section {
-                NewDocSheet(section: s, tab: tab) { selectedDoc = $0.id }
+                NewDocSheet(section: s, tab: tab) { selectedDoc = $0.id; editor.leave(keeping: $0.id) }
             }
         }
     }
@@ -92,7 +94,10 @@ struct CabinetView: View {
     /// 文件櫃上方的專案選單:未分專案 + 各專案;旁邊的選單新增、改名、刪除專案
     private var projectBar: some View {
         HStack(spacing: 6) {
-            Picker(selection: Binding(get: { app.cabinetProject }, set: { id in Task { await Cabinet.selectProject(app, id) } })) {
+            Picker(selection: Binding(get: { app.cabinetProject }, set: { id in
+                if id != app.cabinetProject { editor.leave() }
+                Task { await Cabinet.selectProject(app, id) }
+            })) {
                 Text("未分專案").tag("")
                 if !app.cabinetProjects.isEmpty { Divider() }
                 ForEach(app.cabinetProjects) { p in Text(p.name).tag(p.id) }
@@ -112,6 +117,7 @@ struct CabinetView: View {
             .help("新增、改名、刪除專案")
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
+        .disabled(editor.isSaving)
     }
 
     private var currentProject: Project? { app.cabinetProjects.first { $0.id == app.cabinetProject } }
@@ -120,7 +126,7 @@ struct CabinetView: View {
         VStack(spacing: 0) {
         projectBar
         Divider()
-        List(selection: Binding(get: { node }, set: { if let n = $0 { node = n; selectedDoc = nil } })) {
+        List(selection: Binding(get: { node }, set: { if let n = $0 { if n != node { editor.leave() }; node = n; selectedDoc = nil } })) {
             ForEach(layout) { s in
                 if s.tabs.isEmpty {
                     nodeRow(s.label, icon: "folder", count: app.cabinetDocs.filter { $0.section == s.id }.count,
@@ -139,6 +145,7 @@ struct CabinetView: View {
             }
         }
         .listStyle(.sidebar)
+        .disabled(editor.isSaving)   // 存檔中不能切走:失敗時編輯框要還在
             Divider()
             HStack {
                 Button { editingLayout = true } label: { Label("編輯結構", systemImage: "slider.horizontal.3") }
@@ -183,6 +190,7 @@ struct CabinetView: View {
                     Text(tab?.title ?? section?.label ?? "").font(.headline).lineLimit(1)
                     Spacer()
                     Button { creating = true } label: { Image(systemName: "plus") }.help("新增文件")
+                        .disabled(editor.isSaving)
                 }
                 Text("位置 " + (tab?.path ?? section?.path ?? "")).font(.caption.monospaced()).foregroundStyle(.secondary)
                 let rs = readers(section?.id ?? "", tab?.path)
@@ -200,7 +208,10 @@ struct CabinetView: View {
                 EmptyStateView(title: "沒有文件", icon: "doc", message: "按 + 新增,或讓有權限的角色用 MCP 的 doc_save 寫進來。")
                     .frame(maxHeight: .infinity)
             } else {
-                List(selection: $selectedDoc) {
+                List(selection: Binding(get: { selectedDoc }, set: { id in
+                    selectedDoc = id
+                    if let id { editor.leave(keeping: id) }   // 只有自己點別的文件才放掉編輯中的那份
+                })) {
                     ForEach(docs) { d in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(d.title).lineLimit(2)
@@ -219,6 +230,7 @@ struct CabinetView: View {
                     }
                 }
                 .listStyle(.inset)
+                .disabled(editor.isSaving)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -227,14 +239,17 @@ struct CabinetView: View {
 
 private struct CabinetDocDetail: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject var editor: CabinetDocEditor
     let doc: CabinetDoc
+    /// 編輯中但清單裡已經沒有這份文件(被刪除、搬走、看不到了)
+    let gone: Bool
     let onDelete: () -> Void
-    @State private var editing = false
-    @State private var draftTitle = ""
-    @State private var draftBody = ""
+    /// 開始編輯、刪除失敗的原因(存檔的錯誤記在 editor.edit)
     @State private var error: String?
     @State private var moving = false
 
+    private var edit: DocEdit? { editor.edit?.docId == doc.id ? editor.edit : nil }
+    private var editing: Bool { edit != nil }
     private var html: String? { editing ? nil : DocTemplates.html(for: doc, in: Cabinet.templateDocs(app)) }
 
     var body: some View {
@@ -250,13 +265,8 @@ private struct CabinetDocDetail: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     Divider()
-                    if editing {
-                        TextEditor(text: $draftBody)
-                            .font(.system(size: 13, design: .monospaced))
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 360)
-                            .inputBox()
-                        if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                    if let edit {
+                        editorBody(edit)
                     } else if doc.body.isEmpty {
                         Text("沒有內文").foregroundStyle(.secondary)
                     } else {
@@ -275,28 +285,55 @@ private struct CabinetDocDetail: View {
         }
     }
 
+    @ViewBuilder
+    private func editorBody(_ edit: DocEdit) -> some View {
+        if gone {
+            Label("這份文件已經被刪除或搬走(也可能是你不再能讀取它)。你打的內容還在下面,需要保留請先複製。", systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.orange)
+        }
+        if let message = edit.error {
+            Text(message).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+        }
+        if let latest = edit.conflict {
+            DocConflictView(latest: latest.doc, disabled: edit.busy || !edit.hasTitle) {
+                Task { await editor.save(app, overwrite: latest.version) }
+            }
+        }
+        TextEditor(text: draft(\.body))
+            .font(.system(size: 13, design: .monospaced))
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 360)
+            .inputBox()
+            .disabled(edit.busy)
+    }
+
+    private func draft(_ field: WritableKeyPath<DocEdit, String>) -> Binding<String> {
+        Binding(get: { editor.edit?[keyPath: field] ?? "" }, set: { editor.edit?[keyPath: field] = $0 })
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                if editing {
-                    TextField("標題", text: $draftTitle).textFieldStyle(.roundedBorder).font(.title3)
+                if let edit {
+                    TextField("標題", text: draft(\.title)).textFieldStyle(.roundedBorder).font(.title3)
+                        .disabled(edit.busy)
                 } else {
                     Text(doc.title).font(.title2.weight(.semibold)).textSelection(.enabled)
                 }
                 Spacer()
-                if editing {
-                    Button("取消") { editing = false; error = nil }
-                    Button("儲存") {
-                        if let e = DocTemplates.validate(draftBody, in: Cabinet.templateDocs(app)) { error = e; return }
-                        do {
-                            try Cabinet.update(app, doc.id) { $0.title = draftTitle; $0.body = draftBody }
-                            editing = false; error = nil
-                        } catch { self.error = error.localizedDescription }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(draftTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                if let edit {
+                    if edit.busy { ProgressView().controlSize(.small) }
+                    Button("取消") { editor.leave() }.disabled(edit.busy)
+                    Button("儲存") { Task { await editor.save(app) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(edit.busy || !edit.hasTitle)
                 } else {
-                    Button("編輯") { draftTitle = doc.title; draftBody = doc.body; editing = true }
+                    Button("編輯") {
+                        Task {
+                            do { try await editor.begin(app, doc.id); error = nil } catch { self.error = error.localizedDescription }
+                        }
+                    }
+                    .disabled(editor.opening == doc.id)
                     Button("搬到…") { moving = true }.help("搬到其他專案或位置")
                     Button("刪除", role: .destructive) {
                         do { try Cabinet.delete(app, doc.id); onDelete() } catch { self.error = error.localizedDescription }
@@ -313,6 +350,7 @@ private struct CabinetDocDetail: View {
                 Text(Cabinet.authorName(app, doc.author)).font(.caption).foregroundStyle(.secondary)
                 Text(doc.updatedAt, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
             }
+            if !editing, let error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $moving) { MoveDocSheet(doc: doc, onMoved: onDelete) }

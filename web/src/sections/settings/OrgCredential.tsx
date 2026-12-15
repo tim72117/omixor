@@ -36,3 +36,8 @@ export function OrgCredentialRow({ cred, canEdit, note }: { cred?: OrgCredential
     </>
   );
 }
+
+/** 網址欄下面的提示:核心在網址換主機(scheme、主機、port)時會刪掉已存的權杖 */
+export function HostChangeHint({ what = "已存的權杖" }: { what?: string }) {
+  return <div className="caption muted">換到別的主機後,{what}會刪除,需重新設定。</div>;
+}

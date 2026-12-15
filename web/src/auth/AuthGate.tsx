@@ -19,10 +19,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const s = useAuth();
   useReturnAfterLogin(!!s?.loggedIn);
   if (!s) return <div className={css.loading}>載入中…</div>;
-  if (s.unavailable) return <Unavailable reason={s.unavailable} />;
-  if (!s.loggedIn) return <ServerLogin methods={s.methods ?? []} denied={s.denied} />;
+  if (!s.loggedIn) return s.unavailable ? <Unavailable reason={s.unavailable} /> : <ServerLogin methods={s.methods ?? []} denied={s.denied} />;
   if (s.user) setOrgUser(s.user.id); // 在任何組織資料的請求之前
-  return <>{children}</>;
+  // 使用中暫時查不出:只加提示,children 的位置不變(不重新掛載)
+  return (
+    <>
+      {s.unavailable && <UnavailableNotice reason={s.unavailable} />}
+      {children}
+    </>
+  );
+}
+
+function UnavailableNotice({ reason }: { reason: string }) {
+  return (
+    <div className={css.notice} role="status">
+      <ErrorText>{reason}</ErrorText>
+      <button className="btn small" onClick={() => void refreshAuth().catch(() => {})}>重試</button>
+    </div>
+  );
 }
 
 function Unavailable({ reason }: { reason: string }) {

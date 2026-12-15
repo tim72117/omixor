@@ -254,14 +254,23 @@ func newRecorder(org string, g model.Agent, t model.AgentTask, started time.Time
 
 // scrub 去控制字元 → 角色憑證與環境裡的金鑰值 → 核心的機密遮蔽。先遮蔽再截斷,才不會把機密從中間切開而漏出前半段
 func (r *recorder) scrub(s string) string {
-	s = redact.StripControl(s, false)
+	return redact.Secrets(r.maskKnown(redact.StripControl(s, false)))
+}
+
+// scrubReport 回報給 server(result、note)與畫面上的文字:和日誌同一套遮蔽,但保留換行與 git commit id
+func (r *recorder) scrubReport(s string) string {
+	return redact.SecretsKeepGitIDs(r.maskKnown(redact.StripControl(s, true)))
+}
+
+// maskKnown 照值遮掉這次的角色憑證與環境裡的金鑰(不會變的欄位,不用鎖)
+func (r *recorder) maskKnown(s string) string {
 	if r.secret != "" {
 		s = strings.ReplaceAll(s, r.secret, "***")
 	}
 	for _, v := range r.envVals {
 		s = strings.ReplaceAll(s, v, "***")
 	}
-	return redact.Secrets(s)
+	return s
 }
 
 // clean 存進日誌的任何字串都要過這裡:scrub 後截斷

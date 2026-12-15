@@ -277,12 +277,8 @@ func (s *Service) reportLocked(p *model.Principal, org string, c *itemCtx, role,
 		case cur.Status != model.ItemDoing:
 			return nil, "", fail(409, "%s 目前是%s,不是進行中", key, itemStatusLabel(cur.Status))
 		}
-		if p.Agent == nil { // 進度回報:續約(總長不超過 MaxLeaseTotal,從建立租約起算以更新時間近似)
-			until := s.itemLease()
-			cur.LockedUntil = &model.Time{Time: until}
-			if cur.ClaimedBy == "" {
-				cur.ClaimedBy = me
-			}
+		if err := s.renewItemLease(p, org, cur, bound, me); err != nil { // 進度回報:續約
+			return nil, "", err
 		}
 	case model.ItemTodo:
 		switch cur.Status {

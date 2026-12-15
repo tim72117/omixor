@@ -63,6 +63,106 @@ final class CabinetRemoteTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: app.dataDir.appendingPathComponent("cabinet-layout.json").path))
     }
 
+    // MARK: 編輯內文的版本檢查
+
+    /// 別人(或 AI)改了伺服器上的內文
+    private func someoneElseWrites(_ body: String) {
+        FakeOmixorServer.docs[0]["body"] = body
+    }
+
+    private var sentUpdate: [String: Any]? {
+        FakeOmixorServer.requests.last { $0.method == "POST" && $0.path == "/api/orgs/test/docs/DOC-1" }?.body
+    }
+
+    private func beginEditing(_ app: AppState) async throws -> CabinetDocEditor {
+        let editor = CabinetDocEditor()
+        try await editor.begin(app, "DOC-1")
+        return editor
+    }
+
+    /// 基準是開始編輯時向伺服器讀到的內文與版本;存檔帶 baseVersion,只送改了的欄位
+    func testSaveSendsVersionReadWhenEditingStarted() async throws {
+        let app = remoteApp()
+        someoneElseWrites("清單還沒重讀到的內容")
+        let editor = try await beginEditing(app)
+        XCTAssertEqual(editor.edit?.body, "清單還沒重讀到的內容", "不是清單上的舊內容")
+
+        editor.edit?.body = "我改的"
+        await editor.save(app)
+        XCTAssertNil(editor.edit, "存好了,結束編輯")
+        XCTAssertEqual(Set(try XCTUnwrap(sentUpdate).keys), ["body", "baseVersion"])
+        XCTAssertEqual(sentUpdate?["baseVersion"] as? String, "v:清單還沒重讀到的內容")
+        XCTAssertEqual(app.cabinetDocs.first?.body, "我改的")
+    }
+
+    /// 編輯期間清單重讀到別人的修改,基準不跟著換:仍然回衝突、不覆蓋,打的內容留著
+    func testConflictKeepsDraftAndOverwritesOnlyTheSeenVersion() async throws {
+        let app = remoteApp()
+        let editor = try await beginEditing(app)
+        editor.edit?.body = "我改的"
+        someoneElseWrites("別人改的")
+        await Cabinet.reload(app)
+
+        await editor.save(app)
+        XCTAssertEqual(sentUpdate?["baseVersion"] as? String, "v:內容")
+        XCTAssertEqual(FakeOmixorServer.docs[0]["body"] as? String, "別人改的", "沒有寫入")
+        XCTAssertEqual(editor.edit?.body, "我改的")
+        XCTAssertEqual(editor.edit?.conflict?.doc.body, "別人改的")
+        XCTAssertEqual(editor.edit?.busy, false)
+        XCTAssertNil(editor.edit?.error)
+
+        // 看過衝突之後又被改:覆蓋那一版一樣回衝突
+        someoneElseWrites("又改了一次")
+        await editor.save(app, overwrite: editor.edit?.conflict?.version)
+        XCTAssertEqual(FakeOmixorServer.docs[0]["body"] as? String, "又改了一次")
+        XCTAssertEqual(editor.edit?.conflict?.doc.body, "又改了一次")
+
+        await editor.save(app, overwrite: editor.edit?.conflict?.version)
+        XCTAssertEqual(FakeOmixorServer.docs[0]["body"] as? String, "我改的")
+        XCTAssertNil(editor.edit)
+    }
+
+    /// 只改標題:不送內文與版本,別人改的內文保留
+    func testTitleOnlyChangeKeepsOthersBody() async throws {
+        let app = remoteApp()
+        let editor = try await beginEditing(app)
+        editor.edit?.title = "新標題"
+        someoneElseWrites("別人改的")
+        await editor.save(app)
+        XCTAssertEqual(Set(try XCTUnwrap(sentUpdate).keys), ["title"])
+        XCTAssertEqual(FakeOmixorServer.docs[0]["body"] as? String, "別人改的")
+        XCTAssertNil(editor.edit)
+    }
+
+    /// 文件被別人刪掉:編輯器留著(gone),存檔失敗也不丟打的內容
+    func testDeletedDocKeepsDraft() async throws {
+        let app = remoteApp()
+        let editor = try await beginEditing(app)
+        editor.edit?.body = "我改的"
+        FakeOmixorServer.docs = []
+        await Cabinet.reload(app)
+
+        let shown = CabinetDocEditor.detailDoc(app.cabinetDocs, selected: "DOC-1", editing: editor.edit)
+        XCTAssertEqual(shown?.doc.id, "DOC-1")
+        XCTAssertEqual(shown?.gone, true)
+
+        await editor.save(app)
+        XCTAssertEqual(editor.edit?.body, "我改的")
+        XCTAssertNotNil(editor.edit?.error)
+        XCTAssertEqual(editor.edit?.busy, false)
+    }
+
+    /// 只有取消、切到別的文件或別處才放掉編輯中的內容
+    func testLeaveDropsDraftOnlyForOtherPlaces() async throws {
+        let app = remoteApp()
+        let editor = try await beginEditing(app)
+        editor.leave(keeping: "DOC-1")
+        XCTAssertNotNil(editor.edit)
+        editor.leave(keeping: "DOC-2")
+        XCTAssertNil(editor.edit)
+        XCTAssertNil(CabinetDocEditor.detailDoc(app.cabinetDocs, selected: "DOC-2", editing: nil))
+    }
+
     // MARK: 專案
 
     /// 切換專案:清掉畫面、帶 ?project= 讀那個專案的結構與文件;切回未分專案不帶 project

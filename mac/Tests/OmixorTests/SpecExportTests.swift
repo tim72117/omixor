@@ -2,7 +2,7 @@ import XCTest
 @testable import Omixor
 
 /// 匯出範例資料(種子):OMIXOR_EXPORT_SEED=<路徑> swift test --filter SpecExportTests。沒設環境變數時直接略過。
-/// 輸出由 templates/tools/split-seed 拆進 web/src/samples/seed;載入它的舊 console 已移除(見 templates/README.md)。時間都是相對於 exportedAt。
+/// 輸出由 templates/tools/split-seed 拆進 web/src/samples/seed;載入它的舊 console 已移除。時間都是相對於 exportedAt。
 @MainActor
 final class SpecExportTests: XCTestCase {
     func testExportSeed() throws {

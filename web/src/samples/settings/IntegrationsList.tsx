@@ -1,5 +1,5 @@
 // 設定 › 整合的外部服務清單:依類別列出、連線 / 中斷連線(view integrations、action integration_set,範例資料)。
-// 原本在 sections/settings/SettingsIntegrations.tsx;children 放在摘要和清單之間(原本是 MCP 伺服器區塊)。復原方式見 ../README.md。
+// 原本在 sections/settings/SettingsIntegrations.tsx;children 放在摘要和清單之間(原本是 MCP 伺服器區塊)。
 import { useState, type ReactNode } from "react";
 import { useRun } from "../../api";
 import { action, useView } from "../sampleStubs";

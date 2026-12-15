@@ -10,7 +10,8 @@ struct ClaudeRunOptions {
     var effort = ""                // low、medium、high、xhigh、max
     var appendSystemPrompt = ""
     var builtinTools: [String] = []        // 內建工具(空 = 一個都不給)
-    var allowedTools: [String] = []        // 不用詢問就能執行的工具
+    var allowedTools: [String] = []        // 不用詢問就能執行的工具(可帶範圍,例如 Read(./**))
+    var permissionMode = ""                // --permission-mode;空白用 CLI 預設
     var mcpConfigFile: URL?                // --mcp-config 的檔案(內含角色憑證:權限 600,用完刪掉;不放命令列,免得 ps 看得到)
     var workdir: URL?                      // 工作目錄(沒給就用暫存資料夾)
     var env: [String: String] = [:]        // 額外的環境變數(例如 ClaudeCLI.waitForMCPEnv)
@@ -60,6 +61,7 @@ enum ClaudeCLI {
         add("--append-system-prompt", o.appendSystemPrompt)
         a += ["--tools", o.builtinTools.joined(separator: ",")]
         add("--allowed-tools", o.allowedTools.joined(separator: ","))
+        add("--permission-mode", o.permissionMode)
         if let m = o.mcpConfigFile { a += ["--mcp-config", m.path] }
         return a + ["--", prompt]
     }

@@ -22,6 +22,7 @@ import { useIssueLabel } from "../development/issueApi";
 import type { SectionProps } from "../index";
 import { canGo } from "../../features";
 import s from "./ChannelsView.module.css";
+import { channelChanges, wantedMembers } from "./channelModel.ts";
 
 const POLL_MS = 5000;
 const PAGE = 50;
@@ -327,6 +328,7 @@ function Composer({ members, onSend }: { members: Who[]; onSend: (text: string) 
 /** 新增頻道或頻道設定(名稱、主題、成員加減) */
 function ChannelForm({ channel, dir, me, onDone }: { channel?: Channel; dir: Dir; me: string; onDone: (id?: string) => void }) {
   const issueLabel = useIssueLabel();
+  const [base] = useState(channel); // 打開當下的頻道;存檔時以它算改了什麼
   const [name, setName] = useState(channel?.name ?? "");
   const [topic, setTopic] = useState(channel?.topic ?? "");
   const [members, setMembers] = useState<string[]>(channel?.members ?? [me]);
@@ -341,17 +343,15 @@ function ChannelForm({ channel, dir, me, onDone }: { channel?: Channel; dir: Dir
     setBusy(true);
     setError(undefined);
     try {
-      const want = [...members, ...extra.split(/[,,\s]+/).map((x) => x.trim()).filter(Boolean)];
-      if (!channel) {
-        const c = await createChannel({ name: name.trim(), topic: topic.trim(), members: want.filter((n) => n !== me) });
+      if (!base) {
+        const c = await createChannel({ name: name.trim(), topic: topic.trim(), members: wantedMembers(members, extra).filter((n) => n !== me) });
         onDone(c.id);
         return;
       }
-      if (name.trim() !== channel.name || topic.trim() !== channel.topic) await updateChannel(channel.id, { name: name.trim(), topic: topic.trim() });
-      const add = want.filter((n) => !channel.members.includes(n));
-      const remove = channel.members.filter((n) => !members.includes(n));
-      if (add.length || remove.length) await changeChannelMembers(channel.id, { add, remove });
-      onDone(channel.id);
+      const { patch, add, remove } = channelChanges(base, { name, topic, members, extra });
+      if (Object.keys(patch).length) await updateChannel(base.id, patch);
+      if (add.length || remove.length) await changeChannelMembers(base.id, { add, remove });
+      onDone(base.id);
     } catch (e: any) {
       setError(String(e?.message ?? e));
     } finally {

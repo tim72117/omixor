@@ -1,4 +1,4 @@
-// 事件詳情的「相關告警」卡(原本在 sections/incidents/IncDetail.tsx)。告警是範例資料(view alerts)。復原方式見 ../README.md。
+// 事件詳情的「相關告警」卡(原本在 sections/incidents/IncDetail.tsx)。告警是範例資料(view alerts)。
 import { useView } from "../sampleStubs";
 import { Card } from "../../components/Card";
 import { Icon } from "../../components/Icon";

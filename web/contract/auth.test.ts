@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseAuthResponse, waitText } from "../src/auth/loginError.ts";
+import { nextAuthStatus } from "../src/auth/authStatus.ts";
 import { loginNotice, noticeIfSignedOut, setLoginNotice } from "../src/auth/loginNotice.ts";
 
 // 丟出的錯誤訊息(沒丟就讓測試失敗);shim 的 assert 沒有 throws,自己包
@@ -57,4 +58,18 @@ test("存完設定:session 真的被撤銷才在登入頁留話", async () => {
   await noticeIfSignedOut("已儲存,請重新登入", async () => ({ loggedIn: false }));
   assert.equal(loginNotice(), "已儲存,請重新登入");
   setLoginNotice("");
+});
+
+test("重查登入:原本已登入、只是暫時查不出,保留登入狀態;其他照伺服器回的", () => {
+  const was = { loggedIn: true, user: { id: "bob", name: "Bob" } };
+  const blip = { loggedIn: false, unavailable: "暫時無法確認", methods: ["ldap"] };
+  const kept = nextAuthStatus(was, blip);
+  assert.deepEqual(kept, { ...was, unavailable: "暫時無法確認" });
+  // 持續暫時性錯誤仍保留;恢復後提示消失
+  assert.equal(nextAuthStatus(kept, blip).loggedIn, true);
+  assert.deepEqual(nextAuthStatus(kept, was), was);
+  // 真的登出、首次載入:照舊
+  assert.deepEqual(nextAuthStatus(was, { loggedIn: false }), { loggedIn: false });
+  assert.deepEqual(nextAuthStatus(undefined, blip), blip);
+  assert.deepEqual(nextAuthStatus({ loggedIn: false }, blip), blip);
 });

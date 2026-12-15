@@ -67,19 +67,37 @@ type Agent struct {
 
 var weekdayNames = []string{"日", "一", "二", "三", "四", "五", "六"}
 
+// defaultRoutineWeekday 每週的例行任務沒給星期幾時用星期一(1 = 星期日;同 MCP 的預設)
+const defaultRoutineWeekday = 2
+
+// WithValidTime 把超出範圍的時間欄位夾回合法範圍(規則同 MCP 的 agent_upsert):hour 0–23、minute 0–59;
+// 每週的 weekday 1–7,沒給(0)用星期一。合法值不變
+func (r AgentRoutine) WithValidTime() AgentRoutine {
+	r.Hour, r.Minute = min(23, max(0, r.Hour)), min(59, max(0, r.Minute))
+	if r.Kind == "weekly" {
+		if r.Weekday == 0 {
+			r.Weekday = defaultRoutineWeekday
+		}
+		r.Weekday = min(7, max(1, r.Weekday))
+	}
+	return r
+}
+
 // ScheduleLabel 排程的文字(例如「每天 09:00」「每週一 09:00」「每 6 小時」)
 func (r AgentRoutine) ScheduleLabel() string {
+	r = r.WithValidTime()
 	t := fmt.Sprintf("%02d:%02d", r.Hour, r.Minute)
 	switch r.Kind {
 	case "weekly":
-		return "每週" + weekdayNames[min(7, max(1, r.Weekday))-1] + " " + t
+		return "每週" + weekdayNames[r.Weekday-1] + " " + t
 	case "hourly":
 		return "每 " + strconv.Itoa(r.EveryHours) + " 小時"
 	}
 	return "每天 " + t
 }
 
-// NextRun 上次排程(沒有就從建立時間)之後的下一個時間點(本地時區);時間設定不正確就回傳起算點
+// NextRun 上次排程(沒有就從建立時間)之後的下一個時間點(本地時區);超出範圍的時間(舊資料)照 WithValidTime 算,
+// 不會因此一直到期
 func (r AgentRoutine) NextRun() time.Time {
 	base := r.CreatedAt.Time
 	if r.LastRunAt != nil {
@@ -88,9 +106,7 @@ func (r AgentRoutine) NextRun() time.Time {
 	if r.Kind == "hourly" {
 		return base.Add(time.Duration(max(1, r.EveryHours)) * time.Hour)
 	}
-	if r.Hour < 0 || r.Hour > 23 || r.Minute < 0 || r.Minute > 59 || (r.Kind == "weekly" && (r.Weekday < 1 || r.Weekday > 7)) {
-		return base
-	}
+	r = r.WithValidTime()
 	lb := base.In(time.Local)
 	for d := 0; d <= 8; d++ {
 		day := lb.AddDate(0, 0, d)

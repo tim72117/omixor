@@ -306,6 +306,13 @@ struct AgentData: Codable {
     var tasks: [AgentTask] = []
 }
 
+/// 一次自動執行固定用的組織與連線:挑到任務時決定,之後的領取、續約、回報、查狀態都用它。
+/// 執行中切換組織(或連線)也不會打到另一個組織的同號任務
+struct AgentRunTarget {
+    let org: String
+    let remote: IssueRemote
+}
+
 @MainActor
 final class AgentStore {
     let app: AppState
@@ -412,6 +419,21 @@ final class AgentStore {
             remoteFailed(error)
             return false
         }
+    }
+
+    /// 目前的組織與連線(自動執行挑任務時固定下來)
+    var runTarget: AgentRunTarget { AgentRunTarget(org: app.currentOrgId, remote: remote) }
+
+    /// 畫面上顯示的還是不是這個組織與連線(是才更新清單、記活動紀錄)
+    func isShowing(_ t: AgentRunTarget) -> Bool { app.currentOrgId == t.org && t.remote.config == IssueServerConfig.current }
+
+    /// 那個組織裡這筆任務目前的狀態(角色可能自己回報過);讀不到回 nil
+    func latestTask(_ id: String, in target: AgentRunTarget) -> AgentTask? {
+        if isShowing(target) {
+            refresh()
+            return task(id)
+        }
+        return (try? target.remote.listTasks(org: target.org))?.first { $0.id == id }
     }
 
     /// 把伺服器回傳的任務放進清單(新的放最前面)
@@ -574,11 +596,13 @@ final class AgentStore {
         try claimWithCredential(agent: agentId, task: id).task
     }
 
-    /// 同 claim;伺服器另外發一組綁這筆任務的角色憑證(secret 只有這一次,不存檔)
-    func claimWithCredential(agent agentId: String, task id: String? = nil) throws -> AgentClaim {
-        let name = agent(agentId)?.id ?? agentId
+    /// 同 claim;伺服器另外發一組綁這筆任務的角色憑證(secret 只有這一次,不存檔)。target 不給 = 目前的組織
+    func claimWithCredential(agent agentId: String, task id: String? = nil, in target: AgentRunTarget? = nil) throws -> AgentClaim {
+        let target = target ?? runTarget
+        let name = isShowing(target) ? agent(agentId)?.id ?? agentId : agentId
         do {
-            let c = try remote.claimTask(org: app.currentOrgId, agent: name, task: id)
+            let c = try target.remote.claimTask(org: target.org, agent: name, task: id)
+            guard isShowing(target) else { return c }
             remoteError = nil
             if let t = c.task {
                 merge(t)
@@ -593,10 +617,13 @@ final class AgentStore {
     }
 
     /// workerCode 非空:以角色身分回報(領取者用領取驗證碼);空字串是一般回報(署名是登入的人)
-    func report(_ id: String, status: AgentTaskStatus?, result: String?, note: String?, links: [String]?, workerCode: String = "") throws -> AgentTask? {
+    func report(_ id: String, status: AgentTaskStatus?, result: String?, note: String?, links: [String]?, workerCode: String = "",
+                in target: AgentRunTarget? = nil) throws -> AgentTask? {
+        let target = target ?? runTarget
         do {
             let before = task(id)
-            let t = try remote.reportTask(org: app.currentOrgId, id: id, status: status, result: result, note: note, links: links, workerCode: workerCode)
+            let t = try target.remote.reportTask(org: target.org, id: id, status: status, result: result, note: note, links: links, workerCode: workerCode)
+            guard isShowing(target) else { return t }   // 已經切到別的組織:不動現在的清單與活動紀錄
             remoteError = nil
             merge(t)
             if let status, status != before?.status, let a = agent(t.agentId) {

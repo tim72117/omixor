@@ -15,7 +15,7 @@
 | `mac/` | macOS App(Swift) | [mac/README.md](mac/README.md) |
 | `ios/` | iOS App | [ios/README.md](ios/README.md) |
 | `site/` | omixor.io 形象網站(靜態頁,由 server 提供) | [site/README.md](site/README.md) |
-| `templates/` | 預設範本與示範資料(文件、文件櫃) | [templates/README.md](templates/README.md) |
+| `templates/` | 預設範本與示範資料(文件轉換器等) | — |
 | `office3d/` | 虛擬辦公室 3D 場景(由 office 外掛提供給 omixor-local) | [office3d/README.md](office3d/README.md) |
 
 環境變數集中在 `core/config/vars.go`,完整列表見 [docs/configuration.md](docs/configuration.md)(由程式產生,不要手改)。

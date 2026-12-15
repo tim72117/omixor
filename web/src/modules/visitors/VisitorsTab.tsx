@@ -12,7 +12,7 @@ import { Pill } from "../../components/Pill";
 import { Segmented } from "../../components/Segmented";
 import { Spinner } from "../../components/Spinner";
 import { hm, relative } from "../../lib/format";
-import { OrgCredentialRow } from "../../sections/settings/OrgCredential";
+import { HostChangeHint, OrgCredentialRow } from "../../sections/settings/OrgCredential";
 import { Section } from "../../sections/settings/form";
 import { saveVisitorsSettings, siteVisitors, visitorsQuery, type VisitorsView } from "./api";
 import css from "./visitors.module.css";
@@ -100,6 +100,7 @@ function VisitorsSetup({ v }: { v: VisitorsView }) {
               <span>名稱</span><input className="input" placeholder="顯示用的名稱(選填)" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <span className="caption muted">只收 https。網站在內網時,請伺服器維運者把主機名稱加進 OMIXOR_VISITORS_ALLOWED_HOSTS。</span>
+            <HostChangeHint />
             {error && <Banner>{error}</Banner>}
             <div className="row gap8"><button className="btn" disabled={busy || !baseUrl.trim()} onClick={() => void run(() => saveVisitorsSettings({ baseUrl: baseUrl.trim(), name: name.trim() }))}>儲存</button></div>
           </div>

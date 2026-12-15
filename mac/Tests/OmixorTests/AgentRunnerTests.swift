@@ -34,6 +34,13 @@ final class AgentRunnerTests: XCTestCase {
         return a
     }
 
+    private func tempDir(_ name: String) throws -> URL {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("omixor-work-\(UUID().uuidString)/\(name)")
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: d.deletingLastPathComponent()) }
+        return d
+    }
+
     private func waitIdle(_ r: AgentRunner) async throws {
         for _ in 0..<100 {
             try await Task.sleep(for: .milliseconds(20))
@@ -62,14 +69,63 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: a.dataDir.appendingPathComponent("agent-runner.json").path))
     }
 
+    /// 工作資料夾不能包住、也不能位在憑證或資料資料夾裡,符號連結解開後再比
+    func testWorkdirProtectedThroughSymlinks() throws {
+        let project = try tempDir("project")
+        let link = project.deletingLastPathComponent().appendingPathComponent("to-data")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dataDir)
+        XCTAssertNil(AgentRunner.workdirProblem(project.path))
+        XCTAssertNotNil(AgentRunner.workdirProblem(link.path), "連結指到資料資料夾")
+        XCTAssertNotNil(AgentRunner.workdirProblem(dataDir.appendingPathComponent("orgs").path) , "在資料資料夾裡面")
+        setenv("OMIXOR_CONFIG_DIR", project.path, 1)
+        defer { unsetenv("OMIXOR_CONFIG_DIR") }
+        XCTAssertNotNil(AgentRunner.workdirProblem(project.path), "OMIXOR_CONFIG_DIR 也受保護")
+    }
+
+    /// 挑到任務之後切換組織:領取、回報、執行日誌仍然是原本的組織(別的組織有同號任務)
+    func testOrgSwitchKeepsRunInOriginalOrg() async throws {
+        _ = FakeOmixorServer.newTask(agent: "programmer", title: "切換組織", links: [], by: "tim")
+        let a = app()
+        let other = a.createOrg(name: "Side", template: .blank)
+        let r = a.agentRunner
+        r.findClaude = { true }
+        r.runClaude = { _, o in
+            self.omixorRan(o)
+            return ClaudeRunResult(text: "做完了", isError: false, sessionId: nil, turns: 1, costUSD: nil, stderr: "")
+        }
+        var c = RunnerConfig()
+        c.autoRun = true
+        try r.save("programmer", c)
+        let original = a.dataDir, picked = a.currentOrgId
+        XCTAssertNotEqual(picked, other.id)
+        r.tick()
+        a.switchOrg(other.id)   // 背景的執行工作還沒開始
+        XCTAssertNotEqual(a.dataDir, original)
+        let log = original.appendingPathComponent("agent-run-logs.json")
+        for _ in 0..<200 where !FileManager.default.fileExists(atPath: log.path) { try await Task.sleep(for: .milliseconds(20)) }
+        let writes = FakeOmixorServer.requests.filter { $0.path.hasSuffix("/claim") || $0.path.hasSuffix("/report") }
+        XCTAssertTrue(writes.contains { $0.path.hasSuffix("/claim") } && writes.contains { $0.path.hasSuffix("/report") })
+        for w in writes { XCTAssertTrue(w.path.contains("/api/orgs/\(picked)/"), w.path) }
+        XCTAssertEqual(RunLogStore.load(log).runs.first?.outcome, "done")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: a.dataDir.appendingPathComponent("agent-run-logs.json").path))
+        XCTAssertTrue(r.history.isEmpty, "現在看的是別的組織,不混進它的歷史")
+    }
+
+    /// Markdown 的連結只保留 http、https、mailto
+    func testSafeLinkDropsOtherSchemes() {
+        let a = SafeLink.inlineMarkdown("[a](file:///etc/passwd) [b](https://x.example) [c](omixor://pair) [d](mailto:a@x.example) [e](x-apple.systempreferences:x)")
+        XCTAssertEqual(a.runs.compactMap(\.link).map(\.scheme), ["https", "mailto"])
+        XCTAssertEqual(String(a.characters), "a b c d e")
+        XCTAssertNil(SafeLink.url("file:///Applications/Calculator.app"))
+    }
+
     /// 開了自動執行:領取 → 帶角色憑證的 MCP 設定檔(600、不在命令列)→ Claude 成功 → 回報 done
     func testRunsAutoTaskAndReportsDone() async throws {
         _ = FakeOmixorServer.newTask(agent: "programmer", title: "寫測試", links: ["ISS-2"], by: "tim")
         _ = FakeOmixorServer.newTask(agent: "tester", title: "沒開自動執行的角色", links: [], by: "tim")
         let a = app()
         let r = a.agentRunner
-        let work = dataDir.appendingPathComponent("repo")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let work = try tempDir("repo")   // 工作資料夾不能放在 App 的資料資料夾裡
         var c = RunnerConfig()
         c.autoRun = true
         c.model = "haiku"
@@ -90,9 +146,13 @@ final class AgentRunnerTests: XCTestCase {
         let (prompt, o, mcp, perm) = try XCTUnwrap(seen)
         XCTAssertTrue(prompt.contains("寫測試") && prompt.contains("ISS-2"))
         XCTAssertEqual(o.model, "haiku")
-        XCTAssertEqual(o.workdir?.path, work.path)
+        XCTAssertEqual(o.workdir?.path, AgentRunner.realPath(work.path))
         XCTAssertEqual(o.builtinTools, ["Read", "Glob", "Grep", "Edit", "Write"], "沒開 Bash")
-        XCTAssertTrue(o.allowedTools.contains("mcp__omixor"))
+        // 檔案工具只放行工作資料夾底下:裸的 Read、Edit… 會讓整台電腦都讀寫得到
+        XCTAssertEqual(o.allowedTools, ["mcp__omixor", "Read(./**)", "Edit(./**)"])
+        XCTAssertEqual(o.permissionMode, "dontAsk")
+        let args = ClaudeCLI.arguments(prompt: prompt, o)
+        XCTAssertEqual(args.firstIndex(of: "--permission-mode").map { args[$0 + 1] }, "dontAsk")
         XCTAssertEqual(perm, 0o600)
         let srv = (((try JSONSerialization.jsonObject(with: Data(mcp.utf8)) as? [String: Any])?["mcpServers"] as? [String: Any])?["omixor"] as? [String: Any]) ?? [:]
         XCTAssertEqual(srv["url"] as? String, "http://127.0.0.1:5998/mcp/agent")
@@ -293,6 +353,7 @@ final class AgentRunnerTests: XCTestCase {
         try r.save("programmer", c)
         r.runClaude = { _, o in
             XCTAssertTrue(o.builtinTools.isEmpty, "沒有工作資料夾就沒有檔案工具")
+            XCTAssertEqual(o.permissionMode, "", "沒有工作資料夾維持原本的權限模式")
             throw CabinetError("連不上,token=s3cret")
         }
         r.tick()

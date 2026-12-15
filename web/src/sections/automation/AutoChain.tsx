@@ -3,8 +3,9 @@
 // 節點是虛擬角色(agent:<id>)或組織成員(user:<email>)。核心依這張圖限制派工、自動回報。
 // 編輯先改在草稿,按「存檔」才整份送到核心(驗證失敗時草稿保留,錯誤原文顯示)。
 import { useMemo, useState } from "react";
-import { useQuery, useRun } from "../../api";
-import { chainQuery, saveChain } from "../../server/chain";
+import { refreshTopics, useQuery, useRun } from "../../api";
+import { chainQuery } from "../../server/chain";
+import { saveChainFrom } from "./chainModel.ts";
 import { AgentAvatar } from "../../components/Avatar";
 import { Card } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
@@ -57,11 +58,12 @@ export function AutoChain() {
   const agents = d.agents?.agents ?? [];
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const saved: ChainEdge[] = view?.chain?.edges ?? [];
-  const [draft, setDraft] = useState<ChainEdge[]>();
+  // base:開始改的時候看到的邊
+  const [draft, setDraft] = useState<{ base: ChainEdge[]; edges: ChainEdge[] }>();
   const [savedAt, setSavedAt] = useState<string>();
   const { busy, error, run, setError } = useRun();
   // 沒有草稿時顯示核心最新的(別處改了也會跟著更新);有草稿時以草稿為準
-  const edges = draft ?? saved;
+  const edges = draft?.edges ?? saved;
   const dirty = !!draft;
 
   if (viewErr || view?.error) return <EmptyState title="讀不到組織鏈" icon="exclamationmark.triangle" message={viewErr ?? view?.error} />;
@@ -82,9 +84,13 @@ export function AutoChain() {
     ...members.map((m) => ({ value: `user:${m.email.toLowerCase()}`, label: `成員:${m.name ? `${m.name}(${m.email})` : m.email}` })),
   ];
 
-  const change = (next: ChainEdge[]) => { setError(undefined); setDraft(next); };
+  const change = (next: ChainEdge[]) => { setError(undefined); setDraft((d) => ({ base: d?.base ?? saved, edges: next })); };
   const save = () => run(async () => {
-    const r = await saveChain(draft ?? []);
+    if (!draft) return;
+    const r = await saveChainFrom(draft.base, draft.edges).catch((e) => {
+      refreshTopics(["chain"]); // 被擋下時讓「還原」看到的是最新的
+      throw e;
+    });
     setDraft(undefined);
     setSavedAt(r?.updatedAt);
   });

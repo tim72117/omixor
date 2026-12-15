@@ -246,7 +246,7 @@ func (s *Service) SaveAgentIf(p *model.Principal, org string, in model.Agent, ba
 		if !model.OneOf(r.Priority, model.IssuePriorities) {
 			r.Priority = "normal"
 		}
-		routines = append(routines, r)
+		routines = append(routines, r.WithValidTime())
 	}
 	in.Routines = routines
 

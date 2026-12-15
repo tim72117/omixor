@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"omixor-core/model"
+	"omixor-core/modules/internal/credhost"
 	"omixor-core/service"
 	"omixor-core/store"
 )
@@ -167,10 +168,17 @@ func (d docs) Save(p *model.Principal, org string, in SettingsInput) (*Settings,
 		return nil, err
 	}
 	now, who := d.svc.NowTime(), d.svc.WhoActor(p)
-	if err := d.svc.Store.SaveOrgDoc(org, docKind, store.OrgDoc{Data: b, UpdatedAt: &now, UpdatedBy: who}); err != nil {
+	// 先存設定、再刪舊憑證:存失敗時憑證還在
+	cleared, err := credhost.SaveThenDrop(
+		func() error {
+			return d.svc.Store.SaveOrgDoc(org, docKind, store.OrgDoc{Data: b, UpdatedAt: &now, UpdatedBy: who})
+		},
+		func() (bool, error) { return credhost.DropIfMoved(d.svc, p, org, CredKind, cur.BaseURL, next.BaseURL) },
+	)
+	if err != nil {
 		return nil, err
 	}
-	d.svc.Audit(p, "integration.voice.save", org, map[string]any{"baseUrl": next.BaseURL, "bucket": next.Bucket, "isProduction": next.IsProduction})
+	d.svc.Audit(p, "integration.voice.save", org, map[string]any{"baseUrl": next.BaseURL, "bucket": next.Bucket, "isProduction": next.IsProduction, "credentialCleared": cleared})
 	next.Saved, next.UpdatedAt = true, &now
 	next.UpdatedBy, next.UpdatedByActor = d.svc.WhoPresent(who)
 	return &next, nil

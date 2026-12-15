@@ -301,7 +301,7 @@ func (a *API) loginRoutes(mux *http.ServeMux) {
 			Token  string `json:"token"`
 			Device string `json:"device"`
 		}
-		if err := read(r, &in); err != nil {
+		if err := readSmall(w, r, &in); err != nil {
 			bad(w, err)
 			return
 		}
@@ -318,7 +318,7 @@ func (a *API) loginRoutes(mux *http.ServeMux) {
 			Password string `json:"password"`
 			Device   string `json:"device"`
 		}
-		if err := read(r, &in); err != nil {
+		if err := readSmall(w, r, &in); err != nil {
 			bad(w, err)
 			return
 		}
@@ -339,7 +339,7 @@ func (a *API) loginRoutes(mux *http.ServeMux) {
 			Code   string `json:"code"`
 			Device string `json:"device"`
 		}
-		if err := read(r, &in); err != nil {
+		if err := readSmall(w, r, &in); err != nil {
 			bad(w, err)
 			return
 		}

@@ -66,6 +66,9 @@ final class FakeOmixorServer: URLProtocol {
     private func ok(_ v: Any) { reply(200, ["result": v]) }
     private func fail(_ code: Int, _ msg: String) { reply(code, ["error": msg]) }
 
+    /// 假的內文版本(core 是內文的雜湊;這裡只要內文不同版本就不同)
+    static func docVersion(_ doc: [String: Any]) -> String { "v:\(doc["body"] as? String ?? "")" }
+
     static func newTask(agent: String, title: String, links: [String], by: String) -> [String: Any] {
         let n = (tasks.compactMap { Int(($0["id"] as? String ?? "").dropFirst(2)) }.max() ?? 0) + 1
         let t: [String: Any] = ["id": "T-\(n)", "agentId": agent, "title": title, "instructions": "", "status": "queued",
@@ -152,8 +155,15 @@ final class FakeOmixorServer: URLProtocol {
             if let pj = body["project"] as? String, !pj.isEmpty { d["project"] = pj }
             Self.docs.insert(d, at: 0)
             ok(d)
+        case ("docs", "GET", 1):
+            guard var d = Self.docs.first(where: { $0["id"] as? String == rest[0] }) else { return fail(404, "找不到文件 \(rest[0])") }
+            d["version"] = Self.docVersion(d)
+            ok(d)
         case ("docs", "POST", 1):
             guard let i = Self.docs.firstIndex(where: { $0["id"] as? String == rest[0] }) else { return fail(404, "找不到文件 \(rest[0])") }
+            if body["body"] != nil, let base = body["baseVersion"] as? String, base != Self.docVersion(Self.docs[i]) {
+                return fail(409, "版本不符")
+            }
             for k in ["title", "body", "section", "tags"] where body[k] != nil { Self.docs[i][k] = body[k] }
             if let t = body["tab"] as? String { Self.docs[i]["tab"] = t.isEmpty ? NSNull() : t }
             if let pj = body["project"] as? String { Self.docs[i]["project"] = pj.isEmpty ? nil : pj }
@@ -465,7 +475,7 @@ final class AgentRemoteTests: XCTestCase {
         let cred = try XCTUnwrap(d["credential"] as? [String: Any], text)
         XCTAssertEqual(cred["agentId"] as? String, "programmer")
         XCTAssertEqual(cred["endpoint"] as? String, cfg.url.appendingPathComponent("mcp/agent").absoluteString)
-        XCTAssertEqual(AgentRunner.agentEndpoint(app), cfg.url.appendingPathComponent("mcp/agent").absoluteString)
+        XCTAssertEqual(AgentRunner.agentEndpoint(cfg), cfg.url.appendingPathComponent("mcp/agent").absoluteString)
         XCTAssertNotNil(cred["secret"])
 
         (obj, text, err) = try await call(mcp, "issue_create", ["title": "x", "assignee": "nobody"])

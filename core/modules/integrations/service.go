@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"omixor-core/egress"
@@ -8,6 +9,8 @@ import (
 	"sync"
 
 	"omixor-core/model"
+	"omixor-core/modules/internal/credhost"
+	"omixor-core/orgcreds"
 	"omixor-core/service"
 	"omixor-core/store"
 )
@@ -248,6 +251,28 @@ func normalizeBase(raw string) (string, error) {
 	return b, nil
 }
 
+// dropMovedGitLabCred GitLab 網址換了主機就刪掉已存的權杖;沒設網址 = gitlab.com。
+// 瀏覽器授權的權杖與 gitlab_app 不用刪:它們自己綁定簽發 / 註冊的那一台,換了就不能用,改回來照常
+func (s *Service) dropMovedGitLabCred(p *model.Principal, org, from, to string) (bool, error) {
+	row, err := s.Svc.Store.GetOrgSecret(org, CredGitLab)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || row.Method == orgcreds.MethodOAuth {
+		return false, err
+	}
+	return credhost.DropIfMoved(s.Svc, p, org, CredGitLab, cmp.Or(from, gitlabDefaultBase), cmp.Or(to, gitlabDefaultBase))
+}
+
+// commitGitLab 存 GitLab 設定,存好才刪換了主機的舊權杖(存失敗時權杖還在);回傳存好的設定與有沒有刪權杖
+func (s *Service) commitGitLab(p *model.Principal, org, fromBase string, next GitLabSettings) (x GitLabSettings, cleared bool, err error) {
+	cleared, err = credhost.SaveThenDrop(
+		func() (e error) { x, e = commitSettings(s, org, gitlabKind, p, next); return },
+		func() (bool, error) { return s.dropMovedGitLabCred(p, org, fromBase, next.BaseURL) },
+	)
+	return x, cleared, err
+}
+
 // SaveGitLabSettings 修改組織的 GitLab 設定(組織管理員)
 func (s *Service) SaveGitLabSettings(p *model.Principal, org string, in GitLabSettingsInput) (*GitLabSettings, error) {
 	cur, unlock, err := adminLoad(s, p, org, gitlabKind)
@@ -266,11 +291,11 @@ func (s *Service) SaveGitLabSettings(p *model.Principal, org string, in GitLabSe
 	if err != nil {
 		return nil, err
 	}
-	x, err := commitSettings(s, org, gitlabKind, p, GitLabSettings{BaseURL: base, Projects: projects})
+	x, cleared, err := s.commitGitLab(p, org, cur.BaseURL, GitLabSettings{BaseURL: base, Projects: projects})
 	if err != nil {
 		return nil, err
 	}
-	s.Svc.Audit(p, "integration.gitlab.save", org, map[string]any{"baseUrl": base, "projects": len(projects)})
+	s.Svc.Audit(p, "integration.gitlab.save", org, map[string]any{"baseUrl": base, "projects": len(projects), "credentialCleared": cleared})
 	return &x, nil
 }
 
@@ -292,10 +317,10 @@ func (s *Service) ImportGitLabSettings(p *model.Principal, org string, in GitLab
 	if cur.Saved {
 		return &GitLabImportResult{Skipped: skipped, Settings: cur}, nil
 	}
-	x, err := commitSettings(s, org, gitlabKind, p, GitLabSettings{BaseURL: base, Projects: projects})
+	x, cleared, err := s.commitGitLab(p, org, cur.BaseURL, GitLabSettings{BaseURL: base, Projects: projects})
 	if err != nil {
 		return nil, err
 	}
-	s.Svc.Audit(p, "integration.gitlab.import", org, map[string]any{"baseUrl": base, "projects": len(projects), "skipped": len(skipped)})
+	s.Svc.Audit(p, "integration.gitlab.import", org, map[string]any{"baseUrl": base, "projects": len(projects), "skipped": len(skipped), "credentialCleared": cleared})
 	return &GitLabImportResult{Imported: true, Skipped: skipped, Settings: x}, nil
 }

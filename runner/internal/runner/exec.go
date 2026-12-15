@@ -28,12 +28,13 @@ func buildOptions(g model.Agent, c Config, bin, mcpConfig, scratch string, autoP
 		Env:                claude.WaitForMCPEnv(mcpConnectWaitMs),
 	}
 	if c.Workdir != "" {
-		tools := append([]string{}, fileTools...)
-		if c.AllowBash {
-			tools = append(tools, "Bash")
+		o.Tools = append([]string{}, fileTools...)
+		o.AllowedTools = append(o.AllowedTools, fileRules...)
+		if c.AllowBash { // Bash 不受資料夾限制:開了就等於整台電腦
+			o.Tools = append(o.Tools, "Bash")
+			o.AllowedTools = append(o.AllowedTools, "Bash")
 		}
-		o.Tools = tools
-		o.AllowedTools = append(o.AllowedTools, tools...)
+		o.PermissionMode = "dontAsk"
 		o.Dir = c.Workdir
 	} else {
 		o.NoTools = true
@@ -120,6 +121,10 @@ func (r *Runner) execClaude(ctx context.Context, org string, g model.Agent, t mo
 	c, err := Normalize(c, r.host.ProtectedDirs())
 	if err != nil {
 		return "", 0, fmt.Errorf("自動執行設定不正確:%v", err)
+	}
+	if c.Workdir != "" {
+		// 權限規則比對的是解開符號連結後的路徑:提示詞裡給角色的也要是同一個,否則它用連結路徑會全部被拒
+		c.Workdir = realPath(c.Workdir)
 	}
 	endpoint := r.host.AgentEndpoint()
 

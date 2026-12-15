@@ -1,4 +1,4 @@
-// 伺服器與服務的範例分頁:服務、伺服器、服務地圖,以及頁首的健康摘要。復原方式見 ../README.md。
+// 伺服器與服務的範例分頁:服務、伺服器、服務地圖,以及頁首的健康摘要。
 // 掛回去時放在 InfrastructureView 的 OmixorProvider 裡面。
 import { useEffect, useState } from "react";
 import { SIcon } from "../../components/SIcon";

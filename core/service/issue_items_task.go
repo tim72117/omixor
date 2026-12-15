@@ -42,6 +42,10 @@ func (s *Service) bindItemTask(p *model.Principal, org string, issue *model.Issu
 	key := itemKey(issue, *claimed)
 	var task *model.AgentTask
 	created := false
+	previous := *claimed // 換了新任務時用來取消上一筆
+	if err := s.previousTaskHeldByOther(org, &previous, me); err != nil {
+		return err
+	}
 	if claimed.TaskID != "" {
 		if t, err := s.Store.GetAgentTask(org, claimed.TaskID); err == nil && t.AgentID == g.ID && model.TaskIsOpen(t.Status) && !t.Locked(s.now()) {
 			task = t
@@ -79,8 +83,59 @@ func (s *Service) bindItemTask(p *model.Principal, org string, issue *model.Issu
 		_, _ = s.saveTaskChange(org, *cr.Task, func(x *model.AgentTask) { x.Status = "canceled" })
 		return itemStoreErr(err, key)
 	}
+	// 上一筆沒有重用(例如同一人在租約內再領):子項記下新任務之後才取消,先取消的話回寫會把子項打回 todo
+	if previous.TaskID != claimed.TaskID {
+		s.cancelItemTask(org, &previous)
+	}
 	res.Item, res.Task, res.Credential = claimed, cr.Task, cr.Credential
 	return nil
+}
+
+// previousTaskHeldByOther 子項上次的任務仍被別人鎖著(例如別人直接領了任務、子項還是 todo)就回 409,
+// 免得換新任務時把對方進行中的任務取消。未領取、租約逾時、或同一人領的不擋
+func (s *Service) previousTaskHeldByOther(org string, it *model.IssueItem, me string) error {
+	if it.TaskID == "" {
+		return nil
+	}
+	t, err := s.Store.GetAgentTask(org, it.TaskID)
+	if err != nil || t.ClaimedBy == "" || t.ClaimedBy == me || !t.Locked(s.now()) {
+		return nil
+	}
+	return s.lockedErr(*t, s.now())
+}
+
+// renewItemLease 進度回報(doing)的續約;只有領取者本人(或任務的角色憑證)延得到,其他人回報不動租約。
+// 綁定任務的:任務、憑證、子項用同一個到期時間(上限 MaxLeaseTotal);沒有綁定的只延子項。
+// it 由呼叫端存檔;呼叫端拿著 agents.mu
+func (s *Service) renewItemLease(p *model.Principal, org string, it *model.IssueItem, bound *model.AgentTask, me string) error {
+	if bound == nil {
+		if it.ClaimedBy == "" || it.ClaimedBy == me {
+			it.ClaimedBy, it.LockedUntil = me, &model.Time{Time: s.itemLease()}
+		}
+		return nil
+	}
+	if p.Agent == nil && bound.ClaimedBy != me {
+		return nil
+	}
+	t, err := s.saveTaskChange(org, *bound, s.extendLease)
+	if err != nil {
+		return err
+	}
+	it.LockedUntil = t.LockedUntil
+	return s.extendCredential(org, *t)
+}
+
+// followTaskLease 任務回報續約後,綁定的子項(還在 doing、同一個領取者)跟著任務的到期時間。
+// 失敗只記操作紀錄(任務本身已處理)
+func (s *Service) followTaskLease(org string, t model.AgentTask) {
+	it := s.itemOfTask(org, t)
+	if it == nil || it.Status != model.ItemDoing || it.ClaimedBy != t.ClaimedBy || t.LockedUntil == nil {
+		return
+	}
+	it.LockedUntil, it.UpdatedAt = t.LockedUntil, s.mt()
+	if err := s.Store.UpdateIssueItem(org, it, model.ItemDoing); err != nil {
+		s.Audit(nil, "issue_item.task.error", org, map[string]any{"item": it.ID, "task": t.ID, "error": auditErrText(err)})
+	}
 }
 
 // cancelItemTask 子項綁定的任務還沒結束就取消(憑證作廢)。失敗只記操作紀錄(子項本身已處理)

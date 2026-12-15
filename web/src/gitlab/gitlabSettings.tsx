@@ -9,6 +9,7 @@ import { Card, cardTitleClass } from "../components/Card";
 import { SIcon } from "../components/SIcon";
 import { useAct } from "../components/Toast";
 import { Row, Section } from "../sections/settings/form";
+import { HostChangeHint } from "../sections/settings/OrgCredential";
 import css from "./gitlab.module.css";
 
 const openURL = (u: string) => u && window.open(u, "_blank", "noopener");
@@ -23,6 +24,7 @@ export function ServerCard({ gl }: { gl: GitLabView }) {
       <div className={cardTitleClass}>1. 公司的 GitLab 在哪裡</div>
       <input className="input" placeholder="https://gitlab.corp.example.com" value={base} onChange={(e) => setBase(e.target.value)} />
       <div className="caption muted">只要網址(不用 /api/v4)。omixor 只讀,token 只會送到這一台主機。</div>
+      <HostChangeHint what="手動貼的權杖(PAT)" />
       <button className={"btn primary " + css.selfStart} disabled={busy || !base.trim()} onClick={() => run(() => saveGitlabURL(base.trim()))}>儲存</button>
       {error && <Banner>{error}</Banner>}
     </Card>

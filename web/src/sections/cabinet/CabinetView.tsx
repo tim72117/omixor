@@ -1,11 +1,14 @@
 // 文件櫃:依這個組織自訂的文件櫃結構(區塊/頁籤)放純文字文件;每個位置標出哪些角色可以讀寫(Swift 的 CabinetView)。
 // 專案:左上切換「未分專案」(原本的組織文件櫃)或組織的某個專案,每個專案各自一份結構與文件(server/cabinet.ts);文件可以搬到別的專案
-import { useEffect, useState } from "react";
+// 選中的文件以網址為準(docRoute.ts);專案與區塊由那份文件推出來
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useRun } from "../../api";
 import { agentsQuery } from "../../server/agents";
+import { orgsQuery } from "../../server/orgs";
 import { createDoc, deleteDoc, docTemplate, getDoc, projectCabinetQuery, updateDoc, type DocContent } from "../../server/cabinet";
 import { AgentAvatar, AuthorIcon } from "../../components/Avatar";
 import { AutoTextarea } from "../../components/AutoTextarea";
+import { Banner } from "../../components/Callout";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
@@ -17,7 +20,8 @@ import { SearchField } from "../../components/SearchField";
 import { useDirectory } from "../../lib/directory";
 import type { DocPageTemplate } from "../../lib/docPage";
 import { useStored } from "../../lib/hooks";
-import { DOC_ACCESS_LABEL, agentAccess, tabTitle, type Agent, type CabinetDoc, type CabinetSection, type DocAccess, type Project } from "../../models";
+import { routeStore, useRouteParam, type SetMode } from "../../lib/nav";
+import { DOC_ACCESS_LABEL, agentAccess, tabTitle, type Agent, type CabinetDoc, type CabinetSection, type CabinetTab, type DocAccess, type Project } from "../../models";
 import { relative } from "../../lib/format";
 import type { SectionProps } from "../index";
 import { useIsOrgAdmin } from "../development/issueApi";
@@ -25,7 +29,8 @@ import { CabinetLayoutEditor } from "./CabinetLayoutEditor";
 import { layoutHint } from "./layoutSource";
 import { DocConflict } from "./DocConflict";
 import { DocFrame } from "./DocFrame";
-import { loadEditBase, saveEdit, type EditBase } from "./docEdit";
+import { detailDoc, loadEditBase, saveEdit, type EditBase } from "./docEdit";
+import { DOC_PARAM, ORG_PARAM, docIdOf, docParams, docRouteStep, readDocRoute } from "./docRoute";
 import { ProjectBar, projectLabel } from "./ProjectBar";
 import css from "./cabinet.module.css";
 
@@ -39,20 +44,42 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
   const projects: Project[] = Array.isArray(data?.projects) ? data!.projects : [];
   // 畫面上的結構與文件屬於哪個專案(切換時新的結果回來前,還是上一個專案的)
   const shown = data?.project ?? "";
-  // 要選中的文件(從別頁跳過來、或剛搬到別的專案):等那個專案的資料回來再選
+  // 要切過去的文件(網址指到的、或剛搬到別的專案):等那個專案的資料回來再切到它的區塊
   const [pending, setPending] = useState<string>();
   const agents = Array.isArray(agentsView?.agents) ? agentsView!.agents : [];
   const [node, setNode] = useState("overview");
-  const [selectedDoc, setSelectedDoc] = useState<string>();
+  // 選中的文件在網址上;revealed 是畫面已經照著切過去(或正在切)的那份
+  const [docParam] = useRouteParam(DOC_PARAM);
+  const [orgParam] = useRouteParam(ORG_PARAM);
+  const { data: orgs } = useQuery(orgsQuery);
+  const { id: selectedDoc, otherOrg } = readDocRoute(docParam, orgParam, orgs?.current);
+  const revealed = useRef<string>();
+  // 向伺服器問不到的文件(刪掉了、看不到、讀取失敗)
+  const [missing, setMissing] = useState<{ id: string; error?: string }>();
+  // 編輯中的文件(DocDetail 回報)
+  const [editingDoc, setEditingDoc] = useState<CabinetDoc>();
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState(false);
+  // 開「新增文件」時的目標;之後專案變了(被刪除、被移出)不跟著改,免得寫進別的專案
+  const [creating, setCreating] = useState<NewDocTarget>();
   const [editingLayout, setEditingLayout] = useState(false);
   const canEditLayout = useIsOrgAdmin(); // 存結構要組織管理員(核心判斷),按鈕只給管理員
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const section = layout.find((s) => s.id === node) ?? layout.find((s) => s.tabs.some((t) => t.path === node));
   const tab = node.startsWith("/") ? section?.tabs.find((t) => t.path === node) : undefined;
-  useEffect(() => { if (layout.length && !section) { setNode(layout[0].id); setSelectedDoc(undefined); } }, [layout.map((s) => s.id).join(","), section]);
+  useEffect(() => { if (layout.length && !section) { setNode(layout[0].id); } }, [layout.map((s) => s.id).join(","), section]);
+  // 結構草稿屬於開啟時的專案:專案變了就關掉
+  useEffect(() => setEditingLayout(false), [shown]);
+  // 只在文件櫃頁寫網址:非同步動作完成時人可能已經換頁了
+  const writeDoc = (id: string | undefined, mode: SetMode) => {
+    if (routeStore.getSnapshot().route?.section === "cabinet") routeStore.setParams(docParams(id, orgs?.current), mode);
+  };
+  // 使用者自己切到別的地方:放掉編輯中的那份。上一頁、貼網址、刪除、專案不見不走這裡,編輯器留著
+  const select = (id?: string, mode: SetMode = "push") => {
+    if (id !== editingDoc?.id) setEditingDoc(undefined);
+    revealed.current = id;
+    writeDoc(id, mode);
+  };
   // 選的專案已經不在了(被刪除、換了組織):回到未分專案
   useEffect(() => {
     if (data && !data.projectsError && project && data.project === project && !projects.some((p) => p.id === project)) setProject("");
@@ -63,28 +90,57 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
     if (err && project && err.includes("找不到專案")) setProject("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [err, project]);
-  // 從其他頁跳過來時(例如 DOC-3)選中那份文件;不在目前的專案就問伺服器它在哪個專案,切過去
+  // 從其他頁跳過來、或舊連結(#/cabinet/DOC-3):換成網址上的選中文件,不多記一筆歷史
   useEffect(() => {
-    if (!focusId || !data) return;
-    const id = focusId;
-    clearFocus();
-    if (docs.some((x) => x.id.toLowerCase() === id.toLowerCase())) { setPending(id); return; }
+    if (!focusId) return;
+    const id = docIdOf(focusId);
+    if (id) writeDoc(id, "replace"); else clearFocus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId]);
+  // 網址上的文件變了(載入、上一頁、下一頁、連結):切到它;不在目前的專案就問伺服器它在哪個專案
+  const busy = editingLayout || !!creating;
+  useEffect(() => {
+    const step = docRouteStep({ id: selectedDoc, revealed: revealed.current, editing: editingDoc?.id, busy });
+    if (step === "restore") writeDoc(editingDoc!.id, "replace");
+    if (step === "reset") revealed.current = undefined;
+    if (step !== "reveal" || !data) return;
+    const id = selectedDoc!;
+    revealed.current = id;
+    setMissing(undefined);
+    if (shown === project && docs.some((x) => x.id === id)) { setPending(id); return; }
+    // 讀取失敗(網路暫時斷線之類)不算切過去了:放掉 revealed,之後重新整理畫面或再導向同一份時才會重試
+    const failed = (e: unknown) => {
+      if (revealed.current !== id) return;
+      revealed.current = undefined;
+      setMissing({ id, error: String((e as Error)?.message ?? e) });
+    };
     getDoc(id).then((d) => {
-      if (!d) return;
+      if (revealed.current !== id) return; // 等回應時又切到別的了
+      if (!d) return setMissing({ id });
       setProject(d.project ?? "");
       setPending(d.id);
-    }, () => undefined);
+    }, failed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusId, data ? 1 : 0]);
+  }, [selectedDoc, editingDoc?.id, busy, data ? 1 : 0]);
   useEffect(() => {
     if (!pending || !data || data.project !== project) return;
-    const d = docs.find((x) => x.id.toLowerCase() === pending.toLowerCase());
+    if (pending !== revealed.current) return setPending(undefined); // 使用者已經切到別的了
+    const d = docs.find((x) => x.id === pending);
     if (!d) return;
-    setNode(d.tab ?? d.section); setSelectedDoc(d.id); if (d.tab) setExpanded((e) => new Set([...e, d.section]));
+    // 正在看整個區塊時清單裡已經有它,不跳到頁籤(上一頁 / 下一頁不會把清單換掉)
+    if (node !== d.section) setNode(d.tab ?? d.section);
+    if (d.tab) setExpanded((e) => new Set([...e, d.section]));
+    writeDoc(d.id, "replace"); // 舊連結沒帶組織的在這裡補上
     setPending(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, data]);
-  const switchProject = (id: string) => { if (id !== project) { setProject(id); setSelectedDoc(undefined); setQuery(""); } };
+  const switchProject = (id: string) => { if (id !== project) { setProject(id); select(undefined); setQuery(""); } };
+  // 搬到別的專案:還是同一份(網址不變),跟著它換專案
+  const follow = (target: string, id: string) => {
+    if (target !== project) { setProject(target); setQuery(""); }
+    revealed.current = id;
+    setPending(id);
+  };
 
   // 依畫面上結構所屬的專案(shown)算權限:切換中新資料還沒回來時,結構還是上一個專案的
   const readers = (s: string, t?: string): [Agent, DocAccess][] =>
@@ -92,16 +148,22 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
   const q = query.trim().toLowerCase();
   const list = docs.filter((d) => (tab ? d.tab === node : d.section === section?.id) && (!q || d.title.toLowerCase().includes(q) || d.body.toLowerCase().includes(q)))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const sel = docs.find((d) => d.id === selectedDoc);
+  const { doc: sel, gone } = detailDoc(docs, selectedDoc, editingDoc);
 
-  if (!data && err) return <EmptyState title="讀不到文件櫃" icon="exclamationmark.triangle" message={err} />;
-  if (!data) return <div className={"muted " + css.loading}>載入中…</div>;
+  // 編輯中讀不到文件櫃(專案被刪、被移出)時不能整頁換掉,否則編輯器跟著卸載
+  if (!editingDoc && !data && err) return <EmptyState title="讀不到文件櫃" icon="exclamationmark.triangle" message={err} />;
+  if (!editingDoc && !data) return <div className={"muted " + css.loading}>載入中…</div>;
   // 讀不到選的專案(例如剛被刪除):留著專案切換,讓人選別的
-  const failed = err && data.project !== project;
+  const failed = err && data?.project !== project;
+  // 右側沒有文件可顯示時要說什麼
+  const otherOrgName = orgs?.orgs.find((o) => o.id === otherOrg)?.name ?? otherOrg;
+  const blank = otherOrg ? { title: "這個連結是別的組織的文件", message: `切換到組織「${otherOrgName}」後會打開。` }
+    : missing && missing.id === selectedDoc ? { title: `打不開 ${missing.id}`, message: missing.error ?? "這份文件不存在、已經被刪除,或你不能讀取它。" }
+    : { title: "選一份文件", message: `${projectLabel(shown, projects)}的文件櫃依區塊與頁籤分類(${layoutHint(canEditLayout)})。每個角色可以在「AI 自動化 › 虛擬角色 › 編輯」設定能讀寫哪些區塊。` };
 
   const nodeRow = (title: string, icon: string, count: number, rs: [Agent, DocAccess][], id: string, indent: number, toggle?: () => void, open?: boolean) => (
     <div key={id} className={css.node + (indent ? " " + css.indent : "") + (node === id ? " " + css.on : "")}
-      onClick={() => { setNode(id); setSelectedDoc(undefined); }}>
+      onClick={() => { setNode(id); select(undefined); }}>
       {toggle ? (
         <button className={css.toggle} onClick={(e) => { e.stopPropagation(); toggle(); }}>
           <span className={css.chevron + (open ? " " + css.open : "")}><Icon name="chevron.right" size={10} /></span>
@@ -121,9 +183,9 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
   return (
     <div className={"split " + css.split}>
       <div className={"split-list " + css.nav}>
-        <ProjectBar project={project} projects={projects} projectsError={data.projectsError} onChange={switchProject} />
+        <ProjectBar project={project} projects={projects} projectsError={data?.projectsError} onChange={switchProject} />
         {failed && <div className={css.failed}><ErrorText>{err}</ErrorText></div>}
-        {data.error && shown === "" && <div className={"caption " + css.layoutError + " " + css.orange}>{data.error}</div>}
+        {data?.error && shown === "" && <div className={"caption " + css.layoutError + " " + css.orange}>{data.error}</div>}
         <div className={"grow " + css.tree}>
           {layout.map((s) => {
             const open = expanded.has(s.id);
@@ -143,7 +205,7 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
       <div className={"split-list " + css.docs}>
         <div className={"col gap8 " + css.docsHead}>
           <div className="row"><span className={"ellipsis grow " + css.docsTitle}>{tab ? tabTitle(tab) : section?.label}</span>
-            <button className={iconButtonClass.normal} title="新增文件" onClick={() => setCreating(true)}><Icon name="plus" size={14} /></button></div>
+            <button className={iconButtonClass.normal} title="新增文件" onClick={() => section && setCreating({ project: shown, section, tab })}><Icon name="plus" size={14} /></button></div>
           <span className="mono caption muted">位置 {tab?.path ?? section?.path ?? ""}</span>
           {(() => {
             const rs = readers(section?.id ?? "", tab?.path);
@@ -153,7 +215,7 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
           <SearchField value={query} onChange={setQuery} placeholder="搜尋標題、內文" />
         </div>
         {list.length === 0 ? <EmptyState title="沒有文件" icon="doc" message="按 + 新增,或讓有權限的角色用 MCP 的 doc_save 寫進來。" /> : list.map((d) => (
-          <div key={d.id} className={"list-item" + (selectedDoc === d.id ? " on" : "")} onClick={() => setSelectedDoc(d.id)}>
+          <div key={d.id} className={"list-item" + (selectedDoc === d.id ? " on" : "")} onClick={() => select(d.id)}>
             <span>{d.title}</span>
             <span className="row gap6 caption">
               <span className="mono muted">{d.id}</span><AuthorIcon author={d.author} size={14} />
@@ -164,11 +226,10 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
         ))}
       </div>
       <div className="split-detail">
-        {sel ? <DocDetail key={sel.id} doc={sel} layout={layout} projects={projects} version={docs.map((d) => d.updatedAt).sort().at(-1) ?? ""} onDeleted={() => setSelectedDoc(undefined)}
-            onMoved={(target, id) => { setSelectedDoc(undefined); if (target !== project) switchProject(target); setPending(id); }} />
-          : <EmptyState title="選一份文件" icon="doc.text" message={`${projectLabel(shown, projects)}的文件櫃依區塊與頁籤分類(${layoutHint(canEditLayout)})。每個角色可以在「AI 自動化 › 虛擬角色 › 編輯」設定能讀寫哪些區塊。`} />}
+        {sel ? <DocDetail key={sel.id} doc={sel} gone={gone} onEditing={setEditingDoc} layout={layout} projects={projects} version={docs.map((d) => d.updatedAt).sort().at(-1) ?? ""} onDeleted={() => select(undefined, "replace")} onMoved={follow} />
+          : <EmptyState icon="doc.text" {...blank} />}
       </div>
-      {creating && section && <NewDocSheet project={shown} projects={projects} section={section} tab={tab} onClose={() => setCreating(false)} onCreated={setSelectedDoc} />}
+      {creating && <NewDocSheet {...creating} stale={creating.project !== shown} projects={projects} onClose={() => setCreating(undefined)} onCreated={select} />}
       {editingLayout && <CabinetLayoutEditor project={shown} projectName={shown ? projectLabel(shown, projects) : undefined} cabinet={data} loadError={err} onClose={() => setEditingLayout(false)} />}
     </div>
   );
@@ -191,7 +252,7 @@ function frontMatter(body: string): { meta: [string, string][]; rest: string } {
   return { meta, rest: lines.slice(end + 1).join("\n") };
 }
 
-function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc: CabinetDoc; layout: CabinetSection[]; projects: Project[]; version: string; onDeleted: () => void; onMoved: (project: string, id: string) => void }) {
+function DocDetail({ doc, gone, onEditing, layout, projects, version, onDeleted, onMoved }: { doc: CabinetDoc; gone: boolean; onEditing: (doc?: CabinetDoc) => void; layout: CabinetSection[]; projects: Project[]; version: string; onDeleted: () => void; onMoved: (project: string, id: string) => void }) {
   const [template, setTemplate] = useState<DocPageTemplate | null>(null);
   useEffect(() => {
     let live = true;
@@ -204,6 +265,7 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
   const [base, setBase] = useState<EditBase>();
   const [conflict, setConflict] = useState<DocContent>();
   const editing = !!base;
+  useEffect(() => onEditing(editing ? doc : undefined), [editing, doc, onEditing]);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [confirmDel, setConfirmDel] = useState(false);
@@ -248,6 +310,7 @@ function DocDetail({ doc, layout, projects, version, onDeleted, onMoved }: { doc
         <span className="caption muted">{dir.authorName(doc.author)}</span>
         <span className="caption muted">{relative(doc.updatedAt)}</span>
       </div>
+      {gone && <Banner>這份文件已經被刪除或搬走(也可能是你不再能讀取它)。你打的內容還在下面,需要保留請先複製。</Banner>}
       <ErrorText>{error}</ErrorText>
       {conflict && <DocConflict latest={conflict} busy={busy || !title.trim()} onOverwrite={() => save(conflict.version)} />}
       <div className="divider" />
@@ -324,7 +387,10 @@ function MoveDocSheet({ doc, projects, onClose, onMoved }: { doc: CabinetDoc; pr
   );
 }
 
-function NewDocSheet({ project, projects, section, tab, onClose, onCreated }: { project: string; projects: Project[]; section: CabinetSection; tab?: { path: string; label: string; code?: string | null }; onClose: () => void; onCreated: (id: string) => void }) {
+type NewDocTarget = { project: string; section: CabinetSection; tab?: CabinetTab };
+
+/** stale:畫面的專案已經不是開視窗時的那個,不能建立(打的內容留著可以複製) */
+function NewDocSheet({ project, projects, section, tab, stale, onClose, onCreated }: NewDocTarget & { projects: Project[]; stale: boolean; onClose: () => void; onCreated: (id: string) => void }) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const { busy, error, run } = useRun();
@@ -339,11 +405,12 @@ function NewDocSheet({ project, projects, section, tab, onClose, onCreated }: { 
       <ModalTitle>新增文件到「{project ? `${projectLabel(project, projects)} › ` : ""}{section.label}{tab ? ` › ${tabTitle(tab)}` : ""}」</ModalTitle>
       <input className="input" autoFocus placeholder="標題" value={title} onChange={(e) => setTitle(e.target.value)} />
       <AutoTextarea monospace minRows={9} maxRows={20} value={body} onChange={setBody} />
+      {stale && <Banner>原本要新增到的專案已經切換或讀不到了,不能建立。需要保留的內容請先複製。</Banner>}
       <ErrorText>{error}</ErrorText>
       <div className="row gap8">
         <span className="caption muted grow">純文字,支援 Markdown</span>
         <button className="btn" onClick={onClose}>取消</button>
-        <button className="btn primary" disabled={!title.trim() || busy} onClick={create}>建立</button>
+        <button className="btn primary" disabled={!title.trim() || busy || stale} onClick={create}>建立</button>
       </div>
     </Modal>
   );

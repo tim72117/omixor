@@ -1,4 +1,4 @@
-// 開發進度的範例分頁:概覽、Pull Requests。復原方式見 ../README.md。
+// 開發進度的範例分頁:概覽、Pull Requests。
 // 掛回去時放在 DevelopmentView 的 DevCtx.Provider 裡面(兩個分頁也用 useDev() 的 setTab、showIssue)。
 import { useState, type ReactNode } from "react";
 import type { DevModel } from "../../sections/development/devShared";

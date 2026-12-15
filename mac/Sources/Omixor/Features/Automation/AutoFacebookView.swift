@@ -458,7 +458,7 @@ private struct FBPostRow: View {
             HStack(alignment: .top) {
                 Text(post.message.isEmpty ? "(沒有文字)" : post.message).lineLimit(3)
                 Spacer()
-                if let u = URL(string: post.permalink), !post.permalink.isEmpty { Link("開啟", destination: u).font(.caption) }
+                if let u = SafeLink.url(post.permalink) { Link("開啟", destination: u).font(.caption) }
             }
             HStack(spacing: 14) {
                 stat("心情", post.reactions)

@@ -9,6 +9,8 @@ import { toMembers } from "./members.ts";
 
 const chain = (c: any): OrgChain => ({ ...c, edges: c?.edges ?? [] });
 
+export const getChain = async (): Promise<OrgChain> => chain(await get("/chain"));
+
 /** 鏈、組織成員(user 節點的候選)、能不能修改 */
 export async function chainOverview(): Promise<OrgChainView> {
   const c = client();

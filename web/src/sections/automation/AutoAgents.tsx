@@ -28,7 +28,7 @@ import { issueKey } from "../development/issueModel";
 import { TransferTasksModal } from "./TransferTasks";
 import css from "./automation.module.css";
 import { IntInput } from "../../components/IntInput";
-import { routineForSave, routineTimeReady } from "./routineModel.ts";
+import { nextRun, routineForSave, routineTimeReady, routineWithValidWeekday } from "./routineModel.ts";
 import { agentConflict, agentDraft, conflictText, rebaseAgentDraft, rebasedText } from "./agentModel.ts";
 import { useAuto } from "./autoShared";
 import { canGo } from "../../features";
@@ -41,23 +41,20 @@ const SYMBOLS = ["person.crop.circle", "chart.line.uptrend.xyaxis", "waveform", 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const p2 = (n: number) => String(n).padStart(2, "0");
 
-export function scheduleLabel(r: AgentRoutine): string {
+export function scheduleLabel(routine: AgentRoutine): string {
+  const r = routineWithValidWeekday(routine);
   const tt = `${p2(r.hour)}:${p2(r.minute)}`;
   if (r.kind === "daily") return `每天 ${tt}`;
-  if (r.kind === "weekly") return `每週${WEEKDAYS[Math.max(1, Math.min(7, r.weekday)) - 1]} ${tt}`;
+  if (r.kind === "weekly") return `每週${WEEKDAYS[r.weekday - 1]} ${tt}`;
   return `每 ${r.everyHours} 小時`;
 }
-/** 上次排程(沒有就從建立時間)之後的下一個時間點 */
-export function nextRun(r: AgentRoutine): Date {
-  const base = new Date(r.lastRunAt ?? r.createdAt ?? Date.now());
-  if (r.kind === "hourly") return new Date(base.getTime() + Math.max(1, r.everyHours) * 3600000);
-  const d = new Date(base);
-  d.setHours(r.hour, r.minute, 0, 0);
-  if (r.kind === "daily") { if (d <= base) d.setDate(d.getDate() + 1); return d; }
-  while (d.getDay() !== r.weekday - 1 || d <= base) d.setDate(d.getDate() + 1);
-  return d;
-}
 const fmtMDHM = (d: Date | string) => { const x = new Date(d); return `${x.getMonth() + 1}月${x.getDate()}日 ${p2(x.getHours())}:${p2(x.getMinutes())}`; };
+
+/** 清單上「下次 …」的文字 */
+const nextRunLabel = (r: AgentRoutine) => {
+  const at = nextRun(r);
+  return at ? `下次 ${fmtMDHM(at)}` : "時間設定不正確";
+};
 
 const newRoutine = (): AgentRoutine => ({ id: crypto.randomUUID().toUpperCase(), title: "", instructions: "", kind: "daily", hour: 9, minute: 0, weekday: 2, everyHours: 6, priority: "normal", enabled: true, createdAt: new Date().toISOString() });
 const blankAgent = (): Agent => ({ id: "", name: "", role: "", symbol: "person.crop.circle", color: "blue", instructions: "", active: true, routines: [], docAccess: {} });
@@ -170,7 +167,7 @@ function AgentDetail({ agent, tasks, edit }: { agent: Agent; tasks: AgentTask[];
         {agent.routines.map((r) => (
           <div key={r.id} className="row gap8">
             <Icon name="clock.arrow.circlepath" size={14} color={r.enabled ? "var(--blue)" : "var(--fg2)"} />
-            <div className="col grow"><span>{r.title}</span><span className="caption muted">{scheduleLabel(r)}{r.enabled ? ` · 下次 ${fmtMDHM(nextRun(r))}` : " · 已停用"}</span></div>
+            <div className="col grow"><span>{r.title}</span><span className="caption muted">{scheduleLabel(r)}{r.enabled ? ` · ${nextRunLabel(r)}` : " · 已停用"}</span></div>
             {manage && <button className="btn link" disabled={busy} onClick={() => run(() => runRoutine(agent.id, r.id))}>現在排一筆</button>}
           </div>
         ))}

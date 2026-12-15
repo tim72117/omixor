@@ -159,11 +159,11 @@ omixor-runner approve <角色>     # 印出目前的定義,回答 y 才記下它
 |---|---|
 | `autoRun`(`--auto`) | 開了才會自動領取;關著的角色任務留在待領取 |
 | `model`、`effort` | 模型(opus、sonnet、haiku 或完整 id)、推論強度(low、medium、high、xhigh、max);空白 = CLI 預設 |
-| `workdir` | 工作資料夾(絕對路徑、要存在、不能包住 `~/.config/omixor` 與 runner 資料夾);空白 = 沒有檔案工具,只能用 omixor 的工具 |
+| `workdir` | 工作資料夾(絕對路徑、要存在;不能包住、也不能位在 `~/.config/omixor`、`OMIXOR_CONFIG_DIR` 與 runner 資料夾裡,符號連結解開後再比);空白 = 沒有檔案工具,只能用 omixor 的工具 |
 | `allowBash` | 有工作資料夾時才生效,多開 Bash |
 | `timeoutMinutes` | 逾時,預設 30、最多 480 |
 
-工具白名單:omixor 的 MCP 工具;有工作資料夾時加 Read、Glob、Grep、Edit、Write(`allowBash` 再加 Bash)。不使用 bypassPermissions。
+工具白名單:omixor 的 MCP 工具;有工作資料夾時加 Read、Glob、Grep、Edit、Write(`allowBash` 再加 Bash)。檔案工具只放行工作資料夾底下(`Read(./**)`、`Edit(./**)` 加 `--permission-mode dontAsk`),指到外面的符號連結也拒絕;**Bash 不受資料夾限制**。不使用 bypassPermissions。
 
 ## 資料放哪
 

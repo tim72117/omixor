@@ -17,6 +17,7 @@ struct OmixorApp: App {
         WindowGroup("omixor") {
             LoginGate { RootView() }
                 .environmentObject(app)
+                .environment(\.openURL, SafeLink.action)
                 .frame(minWidth: 1180, minHeight: 720)
                 .onAppear {
                     // 本機模式:先在背景啟動本機守護服務(Issue、角色、頻道、文件櫃等都在它那裡);App 結束時停掉

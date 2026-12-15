@@ -1,4 +1,4 @@
-// CI/CD 的範例分頁:執行紀錄、部署、環境,以及頁首的數字。復原方式見 ../README.md。
+// CI/CD 的範例分頁:執行紀錄、部署、環境,以及頁首的數字。
 // 掛回去時放在 PipelinesView 的 OmixorProvider 裡面。
 import { useEffect, useState } from "react";
 import { Pill } from "../../components/Pill";

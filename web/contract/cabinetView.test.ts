@@ -7,7 +7,7 @@ import { cabinetContent } from "../src/server/cabinet.ts";
 import { layoutHint, loadedCabinet } from "../src/sections/cabinet/layoutSource.ts";
 import { orgMembers } from "../src/server/members.ts";
 import { ApiError } from "../src/lib/http.ts";
-import { loadEditBase, saveEdit } from "../src/sections/cabinet/docEdit.ts";
+import { detailDoc, loadEditBase, saveEdit } from "../src/sections/cabinet/docEdit.ts";
 
 const URL_ = "/api/orgs/b/cabinet";
 const layout = [{ id: "docs", label: "文件", path: "", tabs: [] }];
@@ -110,4 +110,15 @@ test("版本沒變的 409 與其他錯誤照丟", async () => {
     s.fail = new ApiError("擋下", status);
     assert.equal(await statusOf(saveEdit("DOC-1", base, { title: "t", body: "x" })), status);
   }
+});
+
+test("編輯中的文件從清單消失(刪除、搬走):仍顯示最後一份並標記;沒在編輯就不顯示", () => {
+  const a = { ...stored("舊", "a1"), section: "docs" } as any, b = { ...a, id: "DOC-2" };
+  const live = { ...a, body: "新" };
+  assert.deepEqual(detailDoc([live, b], "DOC-1", undefined), { doc: live, gone: false });
+  assert.deepEqual(detailDoc([b], "DOC-1", undefined), { doc: undefined, gone: false });
+  assert.deepEqual(detailDoc([live], "DOC-1", a), { doc: live, gone: false });
+  // 被別處取消選取(selected 空)或換成別的專案的清單,編輯中的那份還在
+  assert.deepEqual(detailDoc([b], undefined, a), { doc: a, gone: true });
+  assert.deepEqual(detailDoc([], undefined, a), { doc: a, gone: true });
 });

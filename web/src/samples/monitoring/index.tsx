@@ -1,4 +1,4 @@
-// 監控的範例分頁:告警、儀表板、日誌、規則,以及頁首的告警摘要。復原方式見 ../README.md。
+// 監控的範例分頁:告警、儀表板、日誌、規則,以及頁首的告警摘要。
 import { useEffect, useState } from "react";
 import { useView } from "../sampleStubs";
 import { arr, type Alert, type AlertRule, type Dashboard } from "../../models";

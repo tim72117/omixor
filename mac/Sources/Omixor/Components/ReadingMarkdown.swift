@@ -241,7 +241,6 @@ struct ReadingMarkdown: View {
     }
 
     private func inline(_ s: String) -> Text {
-        let a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
-        return Text(a)
+        Text(SafeLink.inlineMarkdown(s))
     }
 }

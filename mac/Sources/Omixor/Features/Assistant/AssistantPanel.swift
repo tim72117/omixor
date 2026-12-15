@@ -368,10 +368,7 @@ private struct AssistComposer: View {
 
 enum AssistMarkdown {
     /// 支援 **粗體** 之類的行內 Markdown,保留換行;解析失敗就顯示原文
-    static func render(_ s: String) -> AttributedString {
-        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: s, options: opts)) ?? AttributedString(s)
-    }
+    static func render(_ s: String) -> AttributedString { SafeLink.inlineMarkdown(s) }
 }
 
 /// 會自動換行的水平排列(標籤、按鈕用)

@@ -1,5 +1,5 @@
 // 事件的後續工作(原本在 sections/incidents/IncDetail.tsx):詳情的「後續工作」卡、檢討報告的「建立工作項目」。
-// 工作項目是範例資料(view work_items、tool work_item_create,見 ../mcp/README.md)。復原方式見 ../README.md。
+// 工作項目是範例資料(view work_items、tool work_item_create)。
 import { useState } from "react";
 import { useRun } from "../../api";
 import { useView, tool } from "../sampleStubs";

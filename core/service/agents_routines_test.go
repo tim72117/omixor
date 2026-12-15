@@ -27,3 +27,23 @@ func TestSaveAgentRoutineIDs(t *testing.T) {
 		t.Fatalf("重複的 routine id 要回 400:%v", err)
 	}
 }
+
+// 超出範圍的時間欄位夾回合法範圍(規則同 MCP);合法值照存
+func TestSaveAgentRoutineTimeClamped(t *testing.T) {
+	svc, boss, _ := cabEnv(t)
+	a, err := svc.SaveAgent(boss, "o1", model.Agent{ID: "dev", Name: "工程師", Active: true, Routines: []model.AgentRoutine{
+		{Title: "沒給星期", Kind: "weekly", Hour: 9},
+		{Title: "超出", Kind: "weekly", Weekday: 9, Hour: 24, Minute: -1},
+		{Title: "合法", Kind: "weekly", Weekday: 1, Hour: 23, Minute: 59},
+		{Title: "每天", Kind: "daily", Hour: -3, Minute: 75},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][3]int{{2, 9, 0}, {7, 23, 0}, {1, 23, 59}, {0, 0, 59}}
+	for i, r := range a.Routines {
+		if got := [3]int{r.Weekday, r.Hour, r.Minute}; got != want[i] {
+			t.Errorf("%s:%v,要 %v", r.Title, got, want[i])
+		}
+	}
+}
