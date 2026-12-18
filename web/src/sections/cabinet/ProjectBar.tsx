@@ -1,7 +1,7 @@
 // 文件櫃的專案切換:未分專案(原本的組織文件櫃)+ 組織的各專案(PRJ-<n>)。專案預設組織成員都看得到,受限專案只有
 // 專案成員與組織管理員看得到(開關在新增 / 修改專案的視窗)。
 // 新增、改名、改受限、刪除專案要組織管理員(核心檢查;裡面還有文件時刪不掉,顯示伺服器的錯誤訊息)。成員與倉庫連結在 ProjectAccess.tsx
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useRun } from "../../api";
 import { useIsOrgAdmin } from "../development/issueApi";
 import { issuesQuery } from "../../server/issues";
@@ -22,7 +22,7 @@ import { ProjectMembersSheet, ProjectReposSheet } from "./ProjectAccess";
 export const projectLabel = (id: string | undefined, projects: Project[]) =>
   !id ? "未分專案" : projects.find((p) => p.id === id)?.name ?? id;
 
-export function ProjectBar({ project, projects, projectsError, onChange }: { project: string; projects: Project[]; projectsError?: string; onChange: (id: string) => void }) {
+export function ProjectBar({ project, projects, projectsError, onChange, trailing }: { project: string; projects: Project[]; projectsError?: string; onChange: (id: string) => void; trailing?: ReactNode }) {
   const [editing, setEditing] = useState<Project | "new">();
   const [deleting, setDeleting] = useState<Project>();
   const [access, setAccess] = useState<"members" | "repos">();
@@ -44,6 +44,7 @@ export function ProjectBar({ project, projects, projectsError, onChange }: { pro
           "sep",
           { label: "刪除專案…", danger: true, disabled: !cur, onClick: () => cur && setDeleting(cur) },
         ]} />
+        {trailing}
       </div>
       {cur?.description && <span className="caption muted ellipsis" title={cur.description}>{cur.description}</span>}
       {projectsError && <span className={"caption " + s.orange} title={projectsError}>讀不到專案清單:{projectsError}</span>}

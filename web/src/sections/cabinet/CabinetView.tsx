@@ -9,6 +9,7 @@ import { createDoc, deleteDoc, docTemplate, getDoc, projectCabinetQuery, updateD
 import { AgentAvatar, AuthorIcon } from "../../components/Avatar";
 import { AutoTextarea } from "../../components/AutoTextarea";
 import { Banner } from "../../components/Callout";
+import { ColumnToggle, shortTitle, useCollapsed } from "../../components/ColumnToggle";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorText } from "../../components/ErrorText";
 import { Icon } from "../../components/Icon";
@@ -64,6 +65,9 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
   const [editingLayout, setEditingLayout] = useState(false);
   const canEditLayout = useIsOrgAdmin(); // 存結構要組織管理員(核心判斷),按鈕只給管理員
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // 左兩欄各自可以縮小(記在瀏覽器):目錄只留前兩個字,文件列表只留編號,內文區就有更多寬度
+  const [navMini, toggleNav] = useCollapsed("omixor.cabinet.navMini");
+  const [docsMini, toggleDocs] = useCollapsed("omixor.cabinet.docsMini");
 
   const section = layout.find((s) => s.id === node) ?? layout.find((s) => s.tabs.some((t) => t.path === node));
   const tab = node.startsWith("/") ? section?.tabs.find((t) => t.path === node) : undefined;
@@ -162,33 +166,39 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
     : { title: "選一份文件", message: `${projectLabel(shown, projects)}的文件櫃依區塊與頁籤分類(${layoutHint(canEditLayout)})。每個角色可以在「AI 自動化 › 虛擬角色 › 編輯」設定能讀寫哪些區塊。` };
 
   const nodeRow = (title: string, icon: string, count: number, rs: [Agent, DocAccess][], id: string, indent: number, toggle?: () => void, open?: boolean) => (
-    <div key={id} className={css.node + (indent ? " " + css.indent : "") + (node === id ? " " + css.on : "")}
+    <div key={id} className={css.node + (indent ? " " + (navMini ? css.miniIndent : css.indent) : "") + (node === id ? " " + css.on : "")} title={navMini ? title : undefined}
       onClick={() => { setNode(id); select(undefined); }}>
-      {toggle ? (
+      {navMini ? null : toggle ? (
         <button className={css.toggle} onClick={(e) => { e.stopPropagation(); toggle(); }}>
           <span className={css.chevron + (open ? " " + css.open : "")}><Icon name="chevron.right" size={10} /></span>
         </button>
       ) : <span className={css.spacer} />}
       <Icon name={icon} size={13} className="muted" />
-      <span className="ellipsis grow">{title}</span>
-      <span className="row">
+      <span className="ellipsis grow">{navMini ? shortTitle(title) : title}</span>
+      {!navMini && <span className="row">
         {rs.slice(0, 4).map(([a, acc]) => (
           <span key={a.id} title={`${a.name}:${DOC_ACCESS_LABEL[acc]}`} className={css.reader + (acc === "write" ? "" : " " + css.readOnly)}><AgentAvatar agent={a} size={14} /></span>
         ))}
-      </span>
-      {count > 0 && <span className="caption muted num">{count}</span>}
+      </span>}
+      {!navMini && count > 0 && <span className="caption muted num">{count}</span>}
     </div>
   );
 
   return (
     <div className={"split " + css.split}>
-      <div className={"split-list " + css.nav}>
-        <ProjectBar project={project} projects={projects} projectsError={data?.projectsError} onChange={switchProject} />
+      <div className={"split-list " + css.nav + (navMini ? " " + css.mini : "")}>
+        {navMini
+          ? <div className={css.miniTop}>
+              <ColumnToggle collapsed onToggle={toggleNav} what="文件目錄欄" />
+              <button className={iconButtonClass.normal} title={`專案:${projectLabel(project, projects)}(按一下展開來切換)`} onClick={toggleNav}><Icon name="square.stack.3d.up" size={14} /></button>
+            </div>
+          : <ProjectBar project={project} projects={projects} projectsError={data?.projectsError} onChange={switchProject}
+              trailing={<ColumnToggle collapsed={false} onToggle={toggleNav} what="文件目錄欄" />} />}
         {failed && <div className={css.failed}><ErrorText>{err}</ErrorText></div>}
         {data?.error && shown === "" && <div className={"caption " + css.layoutError + " " + css.orange}>{data.error}</div>}
         <div className={"grow " + css.tree}>
           {layout.map((s) => {
-            const open = expanded.has(s.id);
+            const open = navMini || expanded.has(s.id); // 縮小時目錄全部攤開(沒有展開按鈕)
             const toggle = () => setExpanded((e) => { const n = new Set(e); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n; });
             return (
               <div key={s.id}>
@@ -198,23 +208,30 @@ export default function CabinetView({ focusId, clearFocus }: SectionProps) {
             );
           })}
         </div>
-        {canEditLayout && <div className={css.navFoot}>
+        {canEditLayout && !navMini && <div className={css.navFoot}>
           <button className="btn link" onClick={() => setEditingLayout(true)}><Icon name="slider.horizontal.3" size={12} />編輯結構</button>
         </div>}
       </div>
-      <div className={"split-list " + css.docs}>
+      <div className={"split-list " + css.docs + (docsMini ? " " + css.mini : "")}>
         <div className={"col gap8 " + css.docsHead}>
-          <div className="row"><span className={"ellipsis grow " + css.docsTitle}>{tab ? tabTitle(tab) : section?.label}</span>
-            <button className={iconButtonClass.normal} title="新增文件" onClick={() => section && setCreating({ project: shown, section, tab })}><Icon name="plus" size={14} /></button></div>
-          <span className="mono caption muted">位置 {tab?.path ?? section?.path ?? ""}</span>
-          {(() => {
+          <div className={"row " + (docsMini ? css.miniHead : "")}>
+            {!docsMini && <span className={"ellipsis grow " + css.docsTitle}>{tab ? tabTitle(tab) : section?.label}</span>}
+            {!docsMini && <button className={iconButtonClass.normal} title="新增文件" onClick={() => section && setCreating({ project: shown, section, tab })}><Icon name="plus" size={14} /></button>}
+            <ColumnToggle collapsed={docsMini} onToggle={toggleDocs} what="文件列表欄" />
+          </div>
+          {!docsMini && <span className="mono caption muted">位置 {tab?.path ?? section?.path ?? ""}</span>}
+          {!docsMini && (() => {
             const rs = readers(section?.id ?? "", tab?.path);
             return rs.length ? <span className="caption muted">{rs.map(([a, acc]) => `${a.name}(${acc === "write" ? "讀寫" : "讀"})`).join("、")}</span>
               : <span className="caption muted">沒有角色可以存取這裡</span>;
           })()}
-          <SearchField value={query} onChange={setQuery} placeholder="搜尋標題、內文" />
+          {!docsMini && <SearchField value={query} onChange={setQuery} placeholder="搜尋標題、內文" />}
         </div>
-        {list.length === 0 ? <EmptyState title="沒有文件" icon="doc" message="按 + 新增,或讓有權限的角色用 MCP 的 doc_save 寫進來。" /> : list.map((d) => (
+        {list.length === 0 ? (docsMini ? null : <EmptyState title="沒有文件" icon="doc" message="按 + 新增,或讓有權限的角色用 MCP 的 doc_save 寫進來。" />) : list.map((d) => docsMini ? (
+          <div key={d.id} className={"list-item" + (selectedDoc === d.id ? " on" : "")} title={d.title} onClick={() => select(d.id)}>
+            <span className="mono caption">{d.id}</span>
+          </div>
+        ) : (
           <div key={d.id} className={"list-item" + (selectedDoc === d.id ? " on" : "")} onClick={() => select(d.id)}>
             <span>{d.title}</span>
             <span className="row gap6 caption">

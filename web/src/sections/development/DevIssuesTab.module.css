@@ -1,5 +1,9 @@
 /* 開發 › Issue */
 .side { width: 320px; }
+/* 縮小:只顯示編號 */
+.sideMini { width: 88px; }
+.sideHead { display: flex; justify-content: flex-end; padding: 4px 6px 0; }
+.miniRow { display: flex; align-items: center; justify-content: center; gap: 4px; }
 /* 狀態選項後面的數量 */
 .optCount { margin-left: 6px; }
 .gap3 { gap: 3px; }

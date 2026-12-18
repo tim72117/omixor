@@ -4,9 +4,10 @@
 import type { ReactNode } from "react";
 import { DiagramBlock, diagramKindOf } from "../Diagram";
 import css from "./Markdown.module.css";
+import { MdTable, parseTable } from "./markdownTable";
 import { safeHref } from "./safeHref";
 
-// 簡易版:標題、清單、程式碼區塊、粗體、行內程式碼、連結
+// 簡易版:標題、清單、表格、程式碼區塊、粗體、行內程式碼、連結
 function inline(s: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
@@ -60,6 +61,12 @@ export function Markdown({ text, inlineOnly }: { text: string; inlineOnly?: bool
       i++;
       continue;
     }
+    const tbl = parseTable(lines, i);
+    if (tbl) {
+      blocks.push(<MdTable key={k++} table={tbl.table} cell={inline} />);
+      i = tbl.next;
+      continue;
+    }
     if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
       const items: string[] = [];
       const ordered = /^\s*\d+\./.test(l);
@@ -70,7 +77,7 @@ export function Markdown({ text, inlineOnly }: { text: string; inlineOnly?: bool
     }
     if (!l.trim()) { i++; continue; }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*([-*]|\d+\.)\s+)/.test(lines[i])) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*([-*]|\d+\.)\s+)/.test(lines[i]) && !(para.length && parseTable(lines, i))) para.push(lines[i++]);
     blocks.push(<p key={k++}>{para.map((t, j) => <span key={j}>{j > 0 && <br />}{inline(t, `p${k}-${j}`)}</span>)}</p>);
   }
   return <div className={css.markdown}>{blocks}</div>;

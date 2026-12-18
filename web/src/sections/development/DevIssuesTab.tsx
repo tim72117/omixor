@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDebounced, useQuery } from "../../api";
 import { deleteIssue, issueSearchQuery, issuesQuery, resolveIssueRef, type IssueChange, type IssueCounts } from "../../server/issues";
 import { createChannel } from "../../server/channels";
+import { ColumnToggle, useCollapsed } from "../../components/ColumnToggle";
 import { useConfirm } from "../../components/Confirm";
 import { EmptyState } from "../../components/EmptyState";
 import { MarkdownText } from "../../components/Markdown";
@@ -56,6 +57,7 @@ export function DevIssuesTab() {
   const setFilter = (status: Filter) => set({ status });
   const [creating, setCreating] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [listMini, toggleList] = useCollapsed("omixor.issues.listMini"); // 列表欄縮小時只顯示編號,詳細內容有更多寬度
   const projects = useProjects();
   const isAdmin = useIsOrgAdmin(); // 垃圾桶只給組織管理員(核心判斷)
   const moreItems = [
@@ -104,14 +106,15 @@ export function DevIssuesTab() {
           </>
         )} />
       <div className={layoutClass.fill}>
-        <div className={ds.sideList + " " + s.side}>
-          {(err || qErr) && !res ? <EmptyState title="讀不到 Issue" icon="exclamationmark.triangle" message={qErr ?? err} />
-            : !res ? null : list.length === 0 ? (
+        <div className={ds.sideList + " " + s.side + (listMini ? " " + s.sideMini : "")}>
+          <div className={s.sideHead}><ColumnToggle collapsed={listMini} onToggle={toggleList} what="Issue 列表欄" /></div>
+          {(err || qErr) && !res ? (listMini ? null : <EmptyState title="讀不到 Issue" icon="exclamationmark.triangle" message={qErr ?? err} />)
+            : !res ? null : list.length === 0 ? (listMini ? null :
               <EmptyState title={total === 0 ? "還沒有 Issue" : "沒有符合的 Issue"} icon="exclamationmark.bubble"
                 message={total === 0 ? "按「新增 Issue」,或讓 AI 透過 MCP 的 issue_create 存進來。" : undefined} />
             ) : (
               <div className="list">
-                {list.map((i) => <IssueRow key={i.id} issue={i} showRepo={!repo} on={i.id === dev.selectedIssue} onClick={() => dev.setSelectedIssue(i.id)} />)}
+                {list.map((i) => <IssueRow key={i.id} issue={i} mini={listMini} showRepo={!repo} on={i.id === dev.selectedIssue} onClick={() => dev.setSelectedIssue(i.id)} />)}
               </div>
             )}
         </div>
@@ -147,7 +150,7 @@ function AuthorIcon({ author, size = 18 }: { author: string; size?: number }) {
   return <SharedAuthorIcon author={author} size={size} icon={SIcon} mcpScale={0.8} personScale={0.85} />;
 }
 
-function IssueRow({ issue, showRepo, on, onClick }: { issue: Issue; showRepo: boolean; on: boolean; onClick: () => void }) {
+function IssueRow({ issue, mini, showRepo, on, onClick }: { issue: Issue; mini: boolean; showRepo: boolean; on: boolean; onClick: () => void }) {
   const { name } = useAuthor();
   const open = issue.status === "open";
   const p = PRIORITY[issue.priority] ?? PRIORITY.normal;
@@ -156,6 +159,12 @@ function IssueRow({ issue, showRepo, on, onClick }: { issue: Issue; showRepo: bo
   if (showRepo && issue.repo) fit.push({ key: "repo", drop: 100, shrink: 60, className: "caption mono muted", node: <span title={"倉庫:" + issue.repo}>{issue.repo.split("/").pop()}</span> });
   (issue.labels ?? []).forEach((l, i) => fit.push({ key: "l:" + l, drop: i, label: l, node: <span title={l} className={ds.inlineFlex}><Pill text={l} /></span> }));
   const nComments = issue.comments?.length ?? 0;
+  if (mini) return (
+    <div className={"list-row" + (on ? " on" : "") + " " + s.miniRow} title={issue.title} onClick={onClick}>
+      <SIcon name={open ? "circle.dotted" : "checkmark.circle.fill"} color={open ? p.color : "secondary"} className={ds.rowIcon} />
+      <span className={"caption mono" + (open ? "" : " " + ds.secondary)}>{issueKey(issue)}</span>
+    </div>
+  );
   return (
     <div className={"list-row col gap4" + (on ? " on" : "")} onClick={onClick}>
       <div className={ds.rowTop + " gap6"}>

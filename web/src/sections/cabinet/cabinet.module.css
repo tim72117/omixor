@@ -10,6 +10,13 @@
 .split > :global(.split-detail) { min-width: 260px; }
 .nav { width: clamp(150px, 22%, 250px); background: var(--side); }
 .docs { width: clamp(180px, 28%, 300px); }
+/* 縮小的欄:固定窄寬(蓋過上面的 min-width / clamp),目錄只顯示短標題、文件列表只顯示編號 */
+.split > :global(.split-list).mini { min-width: 0; width: 72px; }
+.mini .node { padding-left: 6px; padding-right: 6px; gap: 4px; }
+.mini .node.miniIndent { padding-left: 14px; }
+.mini.docs .docsHead { padding: 8px 4px; }
+.miniHead { flex-direction: column; gap: 4px; }
+.mini :global(.list-item) { align-items: center; padding: 8px 4px; }
 
 /* MARK: - 左欄:專案切換 + 區塊/頁籤樹 */
 .projectBar { padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
@@ -18,7 +25,8 @@ select.projectSelect { min-width: 0; }
 .failed { padding: 8px 10px; }
 .layoutError { padding: 6px 10px; }
 .tree { overflow-y: auto; padding-top: 6px; }
-.navFoot { padding: 8px; border-top: 1px solid var(--line); }
+.navFoot { display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--line); }
+.miniTop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 6px; border-bottom: 1px solid var(--line); }
 
 /* 樹的一列(區塊或頁籤) */
 .node { display: flex; align-items: center; gap: 6px; padding: 5px 10px; margin: 0 6px; border-radius: var(--r-md); cursor: default; }

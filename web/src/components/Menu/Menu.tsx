@@ -1,5 +1,6 @@
 // 右鍵選單與下拉選單(合併原本 bits.tsx 與 omixorKit.tsx 的 MenuItem / useContextMenu;MenuButton 原本在 omixorKit.tsx)
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import s from "./Menu.module.css";
 
 /** 選單項目;"sep" 或 "-" 是分隔線,{ header } 是小標題 */
@@ -64,28 +65,42 @@ export function useContextMenu(variant: "default" | "simple" = "default") {
   return { open, node, el: node };
 }
 
-/** 按鈕下拉選單(Menu { … } label: …) */
+/** 按鈕下拉選單(Menu { … } label: …)。選單掛在 document.body、用固定位置,不會被捲動欄或 overflow 裁掉,也一定在最上層 */
 export function MenuButton({ label, items, className = "btn", title, align = "left" }: { label: ReactNode; items: MenuItem[]; className?: string; title?: string; align?: "left" | "right" }) {
-  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<CSSProperties | null>(null); // 有值 = 開著;按鈕的位置在開啟時量
+  const open = pos !== null;
+  const setOpen = (v: boolean) => {
+    if (!v || !btn.current) return setPos(null);
+    const r = btn.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom, tall = items.length * 30 + 16;
+    const vertical: CSSProperties = below < tall && r.top > below ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 };
+    setPos({ ...vertical, ...(align === "right" ? { right: Math.max(4, window.innerWidth - r.right) } : { left: Math.max(4, Math.min(r.left, window.innerWidth - 220)) }) });
+  };
   const ref = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const inside = (n: Node | null) => !!n && (!!ref.current?.contains(n) || !!menu.current?.contains(n));
   useEffect(() => {
     if (!open) return;
-    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const h = (e: MouseEvent) => { if (!inside(e.target as Node)) setPos(null); };
+    const away = () => setPos(null);
     window.addEventListener("mousedown", h);
-    return () => window.removeEventListener("mousedown", h);
+    window.addEventListener("resize", away);
+    window.addEventListener("scroll", away, true); // 捲動時位置會不對,直接關閉
+    return () => { window.removeEventListener("mousedown", h); window.removeEventListener("resize", away); window.removeEventListener("scroll", away, true); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   // Escape 關閉並把焦點還給按鈕;焦點移出選單時關閉
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current?.focus(); }
   };
   const onBlur = (e: React.FocusEvent) => {
-    if (open && e.relatedTarget && !ref.current?.contains(e.relatedTarget as Node)) setOpen(false);
+    if (open && e.relatedTarget && !inside(e.relatedTarget as Node)) setOpen(false);
   };
   return (
     <div ref={ref} style={{ position: "relative", display: "inline-flex" }} onKeyDown={onKeyDown} onBlur={onBlur}>
       <button ref={btn} className={className} title={title} aria-label={typeof label === "string" ? undefined : title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>
-      {open && <div className={s.menu + " " + s.abs} style={align === "right" ? { right: 0 } : { left: 0 }}><MenuList items={items} close={() => setOpen(false)} /></div>}
+      {pos && createPortal(<div ref={menu} className={s.menu} style={pos}><MenuList items={items} close={() => setOpen(false)} /></div>, document.body)}
     </div>
   );
 }
